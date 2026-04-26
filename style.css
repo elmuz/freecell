@@ -1,0 +1,244 @@
+/* FreeCell Solitaire - Classic Windows 3.1 style */
+* {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+}
+
+html, body {
+    font-family: 'Segoe UI', Arial, sans-serif;
+    background-color: #000080;
+    color: white;
+    height: 100%;
+    overflow: hidden;
+}
+
+#game-container {
+    position: relative;
+    width: 100vw;
+    height: 100vh;
+    overflow: auto;
+}
+
+.container {
+    width: 860px;
+    margin: 40px auto;
+    min-height: 640px;
+}
+
+.header {
+    width: 100%;
+    background: #808080;
+    color: black;
+    text-align: center;
+    font-size: 28px;
+    font-weight: bold;
+    padding: 10px 0;
+    border-bottom: 1px solid #a0a0a0;
+    margin-bottom: 10px;
+}
+
+.controls {
+    display: flex;
+    justify-content: center;
+    gap: 10px;
+    margin-top: 10px;
+}
+
+button {
+    background: linear-gradient(180deg, #808080, #606060);
+    border: 1px solid #fff;
+    color: white;
+    padding: 8px 16px;
+    font-size: 14px;
+    cursor: pointer;
+}
+
+button:hover {
+    background: #c0c0c0;
+}
+
+#status-bar {
+    margin-top: 5px;
+    font-size: 12px;
+}
+
+#game-table {
+    position: relative;
+    background: white;
+    border: 3px solid #00579c;
+    border-left: 3px solid #004a8e;
+    border-right: 3px solid #004a8e;
+    border-bottom-left-radius: 5px;
+    border-bottom-right-radius: 5px;
+    width: 700px;
+    height: 575px;
+    margin: 20px auto 0;
+}
+
+#stock-area {
+    background: #b2c4e5;
+    height: 100px;
+    border-top: 3px solid #00579c;
+    border-left: 3px solid #004a8e;
+    border-right: 3px solid #004a8e;
+    border-bottom: 3px solid #00579c;
+    position: relative;
+}
+
+#stock-area .card-back {
+    background: linear-gradient(135deg, #5564f7, #00679c);
+    width: 70px;
+    height: 100px;
+    border: 2px solid white;
+    border-bottom-left-radius: 7px;
+    border-bottom-right-radius: 7px;
+    position: absolute;
+    bottom: 0;
+    left: 0;
+}
+
+#stock-top {
+    position: absolute;
+    top: 35px;
+    right: 12px;
+}
+
+#stock-bottom {
+    position: absolute;
+    bottom: 0;
+    left: 12px;
+}
+
+#free-cells {
+    position: absolute;
+    top: 35px;
+    left: 83px;
+    width: 327px;
+    height: 235px;
+    background: #b2b2c7;
+    border: 3px solid #00579c;
+    border-left: 3px solid #004a8e;
+    border-right: 3px solid #004a8e;
+}
+
+#free-cells .cell {
+    float: left;
+    width: 73px;
+    height: 98px;
+    border: 1px solid #8fa1d2;
+    margin: 4px;
+    background: #b2b2c7;
+}
+
+#tableau {
+    position: absolute;
+    top: 100px;
+    left: 83px;
+    width: 735px;
+    height: 269px;
+    background: #e0e0e0;
+    background-image: linear-gradient(90deg, #e0e0e0 33%, #dedede 33.3%, #e0e0e0 33.6%),
+                      linear-gradient(90deg, #e0e0e0 100%, #dedede 0%);
+    background-size: 235px 100%;
+}
+
+#tableau .column {
+    display: inline-block;
+    width: 132px;
+    height: 235px;
+    border: 3px solid #23468b;
+    border-left: 3px solid #004a8e;
+    border-right: 3px solid #004a8e;
+    border-bottom-left-radius: 5px;
+    border-bottom-right-radius: 5px;
+    margin: 10px;
+    background: linear-gradient(#e0e0e0, #c4c4c4);
+}
+
+#tableau .column .pile {
+    min-height: 9px;
+    position: relative;
+}
+
+#foundations {
+    position: absolute;
+    top: 100px;
+    left: 723px;
+    width: 213px;
+    height: 235px;
+    background: #e8f8fd;
+    background-image: linear-gradient(#e0f2f2 33%, #fff 33.3%, #dde0ee 33.6%),
+                      linear-gradient(#e0f2f2 100%, #ddd 0%);
+    background-size: 71px 100%;
+}
+
+#foundations .foundation-column {
+    display: inline-block;
+    width: 71px;
+    height: 83px;
+    border: 3px solid #23468b;
+    border-left: 3px solid #1a3463;
+    border-right: 3px solid #1a3463;
+    background: linear-gradient(#fff, #e8f5fd);
+    margin: 4px;
+    position: relative;
+}
+
+#cards-placeholder {
+    position: absolute;
+    top: 15px;
+    left: 15px;
+    width: 385px;
+    height: 591px;
+    background: #f7f7f7;
+    border: 3px solid #464646;
+    border-bottom-left-radius: 10px;
+    border-bottom-right-radius: 10px;
+}
+
+#cards-showcase {
+    background: #5280c2;
+    width: 340px;
+    height: 545px;
+    background-image: linear-gradient(#94a9e9 5%, #3c5d9e 5%, #5280c2 6%);
+    background-size: 100%;
+    padding: 7px;
+    border: 3px solid #8e8e8e;
+    margin-left: 10px;
+}
+
+#cards-showcase .suit {
+    float: left;
+    width: 86px;
+    height: 126px;
+    border: 3px solid #000;
+    border-bottom-left-radius: 10px;
+    border-bottom-right-radius: 10px;
+    background: #fff;
+    font-size: 50px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    position: relative;
+    margin: 4px;
+}
+
+#cards-showcase .suit .rank {
+    font-size: 18px;
+    font-weight: bold;
+    position: absolute;
+    top: 12px;
+    left: 10px;
+}
+
+#animations {
+    position: absolute;
+    z-index: 100;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    font-size: 36px;
+    color: white;
+    text-shadow: 2px 2px 4px rgba(0,0,0,0.5);
+}

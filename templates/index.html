@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>FreeCell Solitaire</title>
+<style>
+* {box-sizing: border-box;margin: 0;padding: 0;}
+body {
+    font-family: 'Segoe UI', Arial, sans-serif;
+    background: #b2c4e5;
+    color: #333;
+    overflow: hidden;
+}
+.container {
+    width: 900px;
+    margin: 20px auto;
+}
+.header {
+    background: #808080;
+    color: #000;
+    font-size: 28px;
+    font-weight: bold;
+    padding: 10px 20px;
+    text-align: center;
+}
+.controls {
+    display: flex;
+    justify-content: center;
+    gap: 10px;
+    margin-top: 10px;
+}
+button {
+    background: #a0a0a0;
+    border: 1px solid #fff;
+    color: #111;
+    padding: 8px 16px;
+    font-size: 14px;
+    cursor: pointer;
+}
+button:hover {
+    background: #c0c0c0;
+}
+.status-bar {
+    background: #fff;
+    color: #333;
+    padding: 8px 16px;
+    margin-top: 10px;
+    font-size: 14px;
+}
+#game-table {
+    position: relative;
+    background: #fff;
+    margin: 20px auto;
+}
+#stock-area {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100px;
+    background: #e6f0ff;
+    border-bottom: 2px solid #4682b4;
+}
+#free-cells {
+    position: absolute;
+    top: 50px;
+    left: 280px;
+    width: 270px;
+    height: 110px;
+    background: #b2c4e5;
+    border: 2px solid #4682b4;
+}
+#tableau-container {
+    position: absolute;
+    top: 155px;
+    left: 280px;
+    width: 420px;
+    height: 130px;
+    background: #dedede;
+}
+#foundations {
+    position: absolute;
+    top: 155px;
+    right: 60px;
+    width: 210px;
+    height: 130px;
+    background: #e8f8fd;
+    border: 2px solid #4682b4;
+}
+.pile {
+    position: absolute;
+    height: 110px;
+    border: 1px solid #888;
+}
+.card {
+    width: 60px;
+    height: 87px;
+    background: white;
+    border: 1px solid #000;
+    border-bottom-left-radius: 5px;
+    border-bottom-right-radius: 5px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: flex-end;
+    padding: 5px;
+    font-size: 12px;
+    font-weight: bold;
+    cursor: pointer;
+    user-select: none;
+    margin: -1px;
+    transition: transform 0.1s;
+}
+.card.red { color: red; }
+.card.black { color: black; }
+</style>
+</head>
+<body>
+<div class="container">
+<header class="header">FreeCell Solitaire</header>
+<div class="controls">
+<button onclick="apiCall('/newgame', 'POST')">New Game</button>
+<button onclick="apiCall('/reshuffle', 'POST')">Reshuffle</button>
+</div>
+<div id="status-bar">Move cards. Only top cards in tableau can be moved.</div>
+<div id="game-table">
+<!-- Stock area -->
+<div id="stock-area">
+<div id="stock" class="pile"></div>
+</div>
+<!-- Tableau columns -->
+<div id="tableau-container"></div>
+<!-- Free cells -->
+<div id="free-cells">
+<div class="pile free" data-index="0"></div>
+<div class="pile free" data-index="1"></div>
+<div class="pile free" data-index="2"></div>
+<div class="pile free" data-index="3"></div>
+</div>
+<!-- Foundation piles -->
+<div id="foundations">
+<div class="pile foundations" data-index="0"></div>
+<div class="pile foundations" data-index="1"></div>
+<div class="pile foundations" data-index="2"></div>
+<div class="pile foundations" data-index="3"></div>
+</div>
+</div>
+</div>
+
+<script src="game.js"></script>
+<script src="render.js"></script>
+<script src="api.js"></script>
+</body>
+</html>

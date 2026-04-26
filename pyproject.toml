@@ -1,0 +1,13 @@
+[project]
+name = "freecell"
+version = "0.1.0"
+description = "Web-based FreeCell Solitaire game"
+requires-python = ">=3.13"
+dependencies = [
+    "flask>=3.0.0",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.0.0",
+]
