@@ -1,21 +1,75 @@
 <!DOCTYPE html>
-<html><head><meta charset="utf-8"><title>FreeCell</title>
-<style>body{font-family:Arial;background:#0066cc;color:#000;margin:0;height:100vh}h1{background:#666;color:#000;padding:10px 20px}.ctrls{display:flex;justify-content:center;padding:10px;background:#888}button{padding:8px 15px;cursor:pointer}.game{margin:10px auto;width:600px;height:400px;background:#fff;position:relative}.free{position:absolute;left:126px;top:50px;width:80px;height:200px;background:#cedff6}#tbl{position:absolute;left:0;bottom:0;width:470px;height:146px}</style></head>
-<body><h1>FreeCell</h1><div class="ctrls"><button onclick="newGame()">New Game</button></div><div class="game" id="g"></div></body>
-<script>
-const suits=["♣","♦","♥","♠"],ranks=["9","10","J","Q","K","A"];
-var deck=[],stock=[],tableau=[[],[],[],[],[],[]],free=[],fnds=[],stockIdx=0;
-window.onload=newGame;
-window.onmousedown=handleMouseDown;
-window.onmouseup=handleMouseUp;
-window.ondblclick=dblClick;
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>FreeCell Solitaire</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="game-container">
+<header id="game-header">
+<div class="header-left"><h1>FreeCell Solitaire</h1></div>
+<div class="header-center">
+<span id="move-counter">Moves: 0</span>
+<span id="game-status"></span>
+</div>
+<div class="header-right">
+<button id="btn-undo" disabled>Undo</button>
+<button id="btn-hint">Hint</button>
+<button id="btn-new-game">New Game</button>
+</div>
+</header>
 
-function newGame(){
-    deck=[].concat([].concat(ranks.map(function(r){return r+"♣";}).concat(ranks.map(function(r){return r+"♦";}).concat(ranks.map(function(r){return r+"♥";}).concat(ranks.map(function(r){return r+"♠";}))))]), Math.floor(Math.random()*100);
-    stock=new Array(Math.random()+deck.length).sort(function(){return Math.random()*2-1})[];
-    tableau=[[],[],[],[],[],[]];free=new Array(4).fill(null);fnds=new Array(4).fill(null);
-    draw();
-}
+<main id="game-board">
+<section id="free-cells-section">
+<div class="section-label">Free Cells</div>
+<div id="free-cells" class="card-area">
+<div class="cell" data-index="0" data-type="freecell"></div>
+<div class="cell" data-index="1" data-type="freecell"></div>
+<div class="cell" data-index="2" data-type="freecell"></div>
+<div class="cell" data-index="3" data-type="freecell"></div>
+</div>
+</section>
 
-function draw(){var g=document.getElementById("g");g.innerHTML="";for(var i=0;i<5;i++){var d=g.appendChild(""); table[i].forEach(function(c){d.innerHTML="<div style=\"display:inline\"><span style=\"color:"+ (red[c]?"#990000":"#000") +"\">"+c.rank+"</span><span style=\"font-size:22px; margin-left:8px\">" + c.suit + "</span></div>");}}; for(var j=0;j<4;j++){var f=fnds[j].reverse();fnds[j]=f;for(var k=0;k<fnds[j].length;k++)tableau.push(fnds[j][k]);}}
-</script></body></html>
+<section id="foundations-section">
+<div class="section-label">Foundations</div>
+<div id="foundations" class="card-area">
+<div class="foundation" data-index="0" data-type="foundation"><span class="suit-label">♣</span></div>
+<div class="foundation" data-index="1" data-type="foundation"><span class="suit-label">♦</span></div>
+<div class="foundation" data-index="2" data-type="foundation"><span class="suit-label">♥</span></div>
+<div class="foundation" data-index="3" data-type="foundation"><span class="suit-label">♠</span></div>
+</div>
+</section>
+
+<section id="tableau-section">
+<div class="section-label">Tableau</div>
+<div id="tableau" class="card-area">
+<div class="tableau-column" data-index="0" data-type="tableau"></div>
+<div class="tableau-column" data-index="1" data-type="tableau"></div>
+<div class="tableau-column" data-index="2" data-type="tableau"></div>
+<div class="tableau-column" data-index="3" data-type="tableau"></div>
+<div class="tableau-column" data-index="4" data-type="tableau"></div>
+<div class="tableau-column" data-index="5" data-type="tableau"></div>
+<div class="tableau-column" data-index="6" data-type="tableau"></div>
+<div class="tableau-column" data-index="7" data-type="tableau"></div>
+</div>
+</section>
+</main>
+
+<div id="win-overlay" class="hidden">
+<div class="win-content">
+<h2>Congratulations!</h2>
+<p>You won in <span id="win-moves">0</span> moves!</p>
+<button id="btn-play-again">Play Again</button>
+</div>
+</div>
+
+<div id="hint-toast" class="hidden">
+<span id="hint-text"></span>
+</div>
+</div>
+
+<script src="game.js"></script>
+</body>
+</html>
