@@ -110,12 +110,21 @@ button {
 }
 
 .cell, .foundation {
-    width: 90px;
-    height: 130px;
+    width: 100px;
+    height: 150px;
     border: 2px dashed rgba(255,255,255,0.3);
     border-radius: 10px;
     background: rgba(0,0,0,0.15);
     position: relative;
+}
+
+.suit-label {
+    font-size: 32px;
+    color: rgba(255,255,255,0.5);
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
 }
 
 #tableau {
@@ -125,7 +134,7 @@ button {
 }
 
 .tableau-column {
-    min-height: 200px;
+    min-height: 700px;
     border: 2px dashed rgba(255,255,255,0.2);
     border-radius: 10px;
     background: rgba(0,0,0,0.1);
@@ -134,9 +143,10 @@ button {
 }
 
 .card {
-    width: 80px;
-    height: 120px;
+    width: 200px;
+    height: 350px;
     background: white;
+    color: #333;
     border-radius: 8px;
     box-shadow: 0 2px 8px rgba(0,0,0,0.3);
     position: absolute;
@@ -144,27 +154,31 @@ button {
     display: flex;
     flex-direction: column;
     justify-content: space-between;
-    padding: 8px;
+    padding: 10px;
     font-weight: bold;
 }
 
-.card:hover {
-    box-shadow: 0 4px 15px rgba(0,0,0,0.4);
-    transform: translateY(-2px);
-}
+.card.red { color: #e00; }
+.card.black { color: #000; }
 
-.card.red {
-    color: #d32f2f;
+/* Resize cards in free cells and foundations to fit containers */
+.cell .card, .foundation .card {
+    width: 90px;
+    height: 140px;
+    padding: 5px;
 }
-
-.card.black {
-    color: #212121;
+.cell .card .rank, .foundation .card .rank {
+    font-size: 24px;
+}
+.cell .card .suit, .foundation .card .suit {
+    font-size: 20px;
 }
 
 .card .card-top, .card .card-bottom {
     display: flex;
-    flex-direction: column;
-    align-items: flex-start;
+    flex-direction: row;
+    align-items: baseline;
+    gap: 4px;
 }
 
 .card .card-bottom {
@@ -173,12 +187,12 @@ button {
 }
 
 .card .rank {
-    font-size: 18px;
+    font-size: 36px;
     font-weight: 700;
 }
 
 .card .suit {
-    font-size: 16px;
+    font-size: 32px;
     margin-top: -2px;
 }
 
@@ -187,13 +201,22 @@ button {
     top: 50%;
     left: 50%;
     transform: translate(-50%, -50%);
-    font-size: 32px;
+    font-size: 64px;
     opacity: 0.3;
 }
 
 .tableau-column .card {
-    width: 100%;
-    left: 0;
+    height: 180px;
+    left: 5px;
+    right: 5px;
+    width: auto;
+    padding: 8px;
+}
+.tableau-column .card .rank {
+    font-size: 20px;
+}
+.tableau-column .card .suit {
+    font-size: 16px;
 }
 
 #win-overlay {

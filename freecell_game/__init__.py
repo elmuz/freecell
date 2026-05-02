@@ -9,6 +9,15 @@ from freecell_game.game import (
     move_card,
     undo_move,
     move_stack,
+    supermove,
 )
 
-__all__ = ["Card", "GameState", "new_game", "move_card", "undo_move", "move_stack"]
+__all__ = [
+    "Card",
+    "GameState",
+    "new_game",
+    "move_card",
+    "undo_move",
+    "move_stack",
+    "supermove",
+]

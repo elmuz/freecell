@@ -75,9 +75,8 @@ class GameState:
 
     def can_move_to_foundation(self, card: Card) -> Optional[int]:
         """Check if card can be placed on a foundation. Returns foundation index or None."""
-        # Actually, foundations are organized by suit: 0=Clubs, 1=Diamonds, 2=Hearts, 3=Spades
+        # Foundations are organized by suit: 0=Clubs, 1=Diamonds, 2=Hearts, 3=Spades
         # Card goes to foundation matching its suit
-        target_foundation = self.foundations[card.suit]
         target_foundation = self.foundations[card.suit]
         expected_rank = len(target_foundation) + 1  # A=1, 2=2, etc.
 
@@ -159,13 +158,23 @@ def move_stack(
     2. Checks if the move is allowed
     3. Performs the move
     """
+    import logging
+
+    logger = logging.getLogger(__name__)
+
     # Validate source column
     if not (0 <= from_col < 8) or len(state.tableau[from_col]) < num_cards:
+        logger.warning(
+            f"Invalid source: from_col={from_col}, num_cards={num_cards}, col_len={len(state.tableau[from_col])}"
+        )
         return False, "Invalid source column or not enough cards"
 
     # Get the stack
     stack_start = len(state.tableau[from_col]) - num_cards
     stack = state.tableau[from_col][stack_start:]
+    logger.info(
+        f"Moving stack: {[repr(c) for c in stack]} from col {from_col} to {to_col}"
+    )
 
     # Validate stack (alternating colors, descending ranks)
     for i in range(len(stack) - 1):
@@ -173,18 +182,27 @@ def move_stack(
             stack[i].color == stack[i + 1].color
             or stack[i].rank != stack[i + 1].rank + 1
         ):
+            logger.warning(f"Invalid stack: {[repr(c) for c in stack]}")
             return False, "Invalid stack: must alternate colors and descend in rank"
 
-    # Check if destination can accept the bottom card of stack
-    bottom_card = stack[-1]
+    # Check if destination can accept the top card of stack (last card in stack list is placed on destination)
+    top_card = stack[-1]
     dest_col = state.tableau[to_col]
+    logger.info(
+        f"Top of stack: {repr(top_card)}, dest top: {repr(dest_col[-1]) if dest_col else 'empty'}"
+    )
+
     if dest_col:
         top_dest = dest_col[-1]
-        if bottom_card.color == top_dest.color or bottom_card.rank != top_dest.rank + 1:
-            return False, f"Cannot place {bottom_card} on {top_dest}"
+        if top_card.color == top_dest.color or top_card.rank != top_dest.rank - 1:
+            logger.warning(
+                f"Cannot place {repr(top_card)} on {repr(top_dest)}: color_match={top_card.color == top_dest.color}, rank_check={top_card.rank} != {top_dest.rank - 1}"
+            )
+            return False, f"Cannot place {top_card} on {top_dest}"
 
     # Check if move is allowed (enough free cells/empty columns)
     max_movable = state.max_stack_move()
+    logger.info(f"max_movable={max_movable}, num_cards={num_cards}")
     if num_cards > max_movable:
         return (
             False,
@@ -199,6 +217,7 @@ def move_stack(
     # Cards were popped from top, so reverse to maintain order
     moved_cards.reverse()
     state.tableau[to_col].extend(moved_cards)
+    logger.info(f"Move successful: moved {moved_cards} to column {to_col}")
 
     state.move_history.append(
         {
@@ -210,6 +229,111 @@ def move_stack(
     )
 
     return True, f"Moved {num_cards} cards from column {from_col} to {to_col}"
+
+
+def supermove(
+    state: GameState, from_col: int, to_col: int, num_cards: int
+) -> tuple[bool, str]:
+    """
+    Perform a 'supermove' - automatically use free cells to move a stack
+    that would otherwise be impossible to move in one action.
+
+    Example: Moving [9,8] (8 on top) onto [10]
+    - 8 cannot go on 10 directly
+    - But with free cells, we can:
+      1. Move 8 to free cell
+      2. Move 9 onto 10
+      3. Move 8 from free cell onto 9
+
+    Returns: (success, message)
+    """
+    # First, try normal stack move
+    success, msg = move_stack(state, from_col, to_col, num_cards)
+    if success:
+        return True, msg
+
+    # Check if we have enough free cells to perform the supermove
+    free_cell_indices = [i for i, cell in enumerate(state.free_cells) if cell is None]
+    if not free_cell_indices:
+        return False, "No free cells available for supermove"
+
+    # Get the stack (from bottom to top: stack[0] is bottom, stack[-1] is top)
+    stack_start = len(state.tableau[from_col]) - num_cards
+    stack = state.tableau[from_col][stack_start:]
+
+    # Destination top card
+    dest_col = state.tableau[to_col]
+    if not dest_col:
+        # Destination is empty, any stack can go
+        return move_stack(state, from_col, to_col, num_cards)
+
+    dest_top = dest_col[-1]
+
+    # Count how many cards from the TOP cannot go directly on dest_top
+    # These cards need to be stored in free cells first
+    cards_to_store = 0
+    for i in range(num_cards - 1, -1, -1):
+        # Check if stack[i] can go on dest_top
+        if stack[i].color != dest_top.color and stack[i].rank == dest_top.rank - 1:
+            # This card CAN go on dest - stop here
+            # Cards above this (higher index) need to be stored
+            cards_to_store = (num_cards - 1) - i
+            break
+        # This card cannot go on dest
+        if i == 0:
+            # We've reached the bottom of the stack and it can't go on dest
+            cards_to_store = num_cards
+
+    # If no cards can go on dest, we can't do the supermove
+    if cards_to_store == num_cards:
+        return False, f"Cannot move stack: no card in stack can go on {dest_top}"
+
+    # Check if we have enough free cells
+    if cards_to_store > len(free_cell_indices):
+        return (
+            False,
+            f"Need {cards_to_store} free cells, only have {len(free_cell_indices)}",
+        )
+
+    # Perform the supermove:
+    # 1. Store top cards in free cells (from top to bottom)
+    stored_cards = []
+    for i in range(cards_to_store):
+        card = state.tableau[from_col].pop()
+        free_idx = free_cell_indices[i]
+        state.free_cells[free_idx] = card
+        stored_cards.append((card, free_idx))
+        state.move_history.append(
+            {
+                "from": ("tableau", from_col),
+                "to": ("freecell", free_idx),
+                "card": repr(card),
+            }
+        )
+
+    # 2. Move the remaining stack to destination
+    cards_to_move = num_cards - cards_to_store
+    success, msg = move_stack(state, from_col, to_col, cards_to_move)
+    if not success:
+        # Restore the stored cards
+        for card, free_idx in reversed(stored_cards):
+            state.free_cells[free_idx] = None
+            state.tableau[from_col].append(card)
+        return False, f"Supermove failed: {msg}"
+
+    # 3. Move stored cards from free cells onto the destination stack (in reverse order)
+    for card, free_idx in reversed(stored_cards):
+        state.free_cells[free_idx] = None
+        state.tableau[to_col].append(card)
+        state.move_history.append(
+            {
+                "from": ("freecell", free_idx),
+                "to": ("tableau", to_col),
+                "card": repr(card),
+            }
+        )
+
+    return True, f"Supermoved {num_cards} cards from column {from_col} to {to_col}"
 
 
 def move_card(

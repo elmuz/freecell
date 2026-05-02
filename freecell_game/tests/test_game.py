@@ -12,6 +12,7 @@ from freecell_game.game import (
     move_card,
     undo_move,
     move_stack,
+    supermove,
 )
 
 
@@ -348,10 +349,10 @@ class TestMoveStack:
     def test_stack_to_non_empty_column(self):
         """Test stack move to column with cards"""
         state = GameState()
-        # Source: K(black), Q(red)
+        # Source: K(black), Q(red) - Q is on top
         state.tableau[0] = [Card(13, 0), Card(12, 1)]
-        # Dest: J(black) - Q(red) can go on J(black)
-        state.tableau[1] = [Card(11, 0)]
+        # Dest: K(black) - Q(red) can go on K(black): opposite colors, Q == K-1
+        state.tableau[1] = [Card(13, 0)]
 
         success, msg = move_stack(state, 0, 1, 2)
         assert success
@@ -373,3 +374,156 @@ class TestMoveStack:
 
         success, msg = move_stack(state, 0, 1, 10)
         assert success  # 10 <= 1280
+
+    def test_stack_move_bug_fix(self):
+        """
+        Test the specific bug fix for stack moves.
+
+        Bug was that the rank comparison was inverted:
+        - Old code: card.rank != dest.rank + 1 (checked if card is HIGHER)
+        - Fixed code: card.rank != dest.rank - 1 (checks if card is LOWER)
+
+        In FreeCell, you place a card that is ONE RANK LOWER than the destination.
+        Example: 8 can go on 9 (8 == 9-1), not the other way around.
+        """
+        state = GameState()
+        # Source column bottom->top: [8(black), 7(red)]
+        # This is a valid descending stack (8 below, 7 on top)
+        state.tableau[0] = [Card(8, 0), Card(7, 1)]
+        # Dest: [8(black)]
+        # Top of stack (7, red) can go on dest (8, black): 7 == 8-1 ✓
+        state.tableau[1] = [Card(8, 0)]
+
+        success, msg = move_stack(state, 0, 1, 2)
+        assert success, f"Failed to move stack: {msg}"
+        assert len(state.tableau[1]) == 3  # dest had 1, added 2
+
+    def test_stack_move_rank_check_direction(self):
+        """
+        Verify that rank check uses -1 (not +1).
+        Placing card of rank N on card of rank N+1 should succeed.
+        """
+        state = GameState()
+        # Source: [9(black), 8(red)] bottom->top, move stack to dest with [9]
+        state.tableau[0] = [Card(9, 0), Card(8, 1)]
+        # Dest: [10(black)]
+        # Top of stack is 8(red), dest is 10(black)
+        # 8 == 10-1? No, 8 != 9, so this should FAIL
+        state.tableau[1] = [Card(10, 0)]
+
+        success, msg = move_stack(state, 0, 1, 2)
+        assert not success, "Move should fail: 8 cannot go on 10"
+
+        # Now try valid move: dest has 9, top of stack is 8
+        state.tableau[1] = [Card(9, 0)]
+        success, msg = move_stack(state, 0, 1, 2)
+        assert success, f"Move should succeed: 8 can go on 9. Error: {msg}"
+
+
+class TestSupermove:
+    """Test the supermove feature that uses free cells to move stacks"""
+
+    def test_supermove_basic(self):
+        """
+        Test basic supermove: [9,8] (8 on top) onto [10] with 1 free cell.
+        Should automatically: move 8 to free cell, move 9 onto 10, move 8 onto 9.
+        """
+        state = GameState()
+        # Stack: 9 below, 8 on top (valid descending stack)
+        state.tableau[0] = [Card(9, 1), Card(8, 0)]  # [9♦, 8♣]
+        # Destination: [10♣]
+        state.tableau[1] = [Card(10, 0)]
+        # All free cells empty
+        assert state.get_free_cell_count() == 4
+
+        # This move would fail with normal move_stack (8 cannot go on 10)
+        success, msg = move_stack(state, 0, 1, 2)
+        assert not success
+
+        # But supermove should succeed using 1 free cell
+        success, msg = supermove(state, 0, 1, 2)
+        assert success, f"Supermove failed: {msg}"
+        # Destination should now have [10♣, 9♦, 8♣]
+        assert len(state.tableau[1]) == 3
+        assert state.tableau[1][-1].rank == 8  # 8 on top
+        assert state.tableau[1][-2].rank == 9  # 9 in middle
+        assert state.tableau[1][-3].rank == 10  # 10 on bottom
+        # Source should be empty
+        assert len(state.tableau[0]) == 0
+        # Free cells should be empty (cards moved back)
+        assert state.get_free_cell_count() == 4
+
+    def test_supermove_no_free_cells(self):
+        """Test supermove fails without free cells"""
+        state = GameState()
+        state.tableau[0] = [Card(9, 1), Card(8, 0)]
+        state.tableau[1] = [Card(10, 0)]
+        # Occupy all free cells
+        state.free_cells = [Card(1, 0), Card(2, 1), Card(3, 2), Card(4, 3)]
+        assert state.get_free_cell_count() == 0
+
+        success, msg = supermove(state, 0, 1, 2)
+        assert not success
+        assert "No free cells" in msg
+
+    def test_supermove_onto_empty_column(self):
+        """Test supermove onto empty column (should just use move_stack)"""
+        state = GameState()
+        state.tableau[0] = [Card(9, 1), Card(8, 0)]
+        state.tableau[1] = []  # Empty destination
+
+        success, msg = supermove(state, 0, 1, 2)
+        assert success, f"Supermove failed: {msg}"
+        assert len(state.tableau[1]) == 2
+
+    def test_supermove_user_scenario(self):
+        """
+        Test the user's exact scenario: [9,8] (8 on top) onto [10]
+        Expected: [10,9,8] with 8 on top, using 1 free cell
+        """
+        state = GameState()
+        # Source column: 9 below, 8 on top
+        state.tableau[0] = [Card(9, 1), Card(8, 0)]  # [9♦, 8♣]
+        # Destination: [10♣]
+        state.tableau[7] = [Card(10, 0)]
+
+        # Verify normal move fails
+        success, msg = move_stack(state, 0, 7, 2)
+        assert not success, "Normal move should fail"
+
+        # Supermove should succeed
+        success, msg = supermove(state, 0, 7, 2)
+        assert success, f"Supermove failed: {msg}"
+
+        # Verify final state: dest has [10, 9, 8]
+        dest = state.tableau[7]
+        assert len(dest) == 3
+        assert dest[-1].rank == 8  # 8 on top
+        assert dest[-1].symbol == "8♣"
+        assert dest[-2].rank == 9  # 9 below
+        assert dest[-2].symbol == "9♦"
+        assert dest[-3].rank == 10  # 10 on bottom
+        assert dest[-3].symbol == "10♣"
+
+        # Source should be empty
+        assert len(state.tableau[0]) == 0
+
+    def test_supermove_needs_multiple_free_cells(self):
+        """Test supermove with multiple cards to store"""
+        state = GameState()
+        # Stack: [10, 9, 8] (8 on top)
+        state.tableau[0] = [Card(10, 1), Card(9, 0), Card(8, 1)]  # [10♦, 9♣, 8♦]
+        # Destination: [11♣]
+        state.tableau[1] = [Card(11, 0)]
+        # Free cells: need 2 free cells (to store 8 and 9)
+        # Occupy 2 free cells
+        state.free_cells[0] = Card(1, 0)
+        state.free_cells[1] = Card(2, 1)
+        # 2 free cells available
+
+        # Supermove should succeed (8 needs to be stored, then 9 can go on 11)
+        success, msg = supermove(state, 0, 1, 3)
+        assert success, f"Supermove failed: {msg}"
+        # Destination should have [11, 10, 9, 8]
+        assert len(state.tableau[1]) == 4
+        assert state.tableau[1][-1].rank == 8  # 8 on top

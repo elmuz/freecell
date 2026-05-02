@@ -134,18 +134,21 @@ class FreeCellGame {
 
     moveStack(fromCol, toCol, numCards) {
         var self = this;
+        console.log('moveStack (supermove) called:', { fromCol, toCol, numCards });
+        console.log('Source column state:', this.state.tableau[fromCol]);
         var payload = {
             from_col: fromCol,
             to_col: toCol,
             num_cards: numCards
         };
-        fetch('/api/move-stack', {
+        fetch('/api/supermove', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(payload)
         })
         .then(function(resp) { return resp.json(); })
         .then(function(data) {
+            console.log('supermove response:', data);
             if (data.success) {
                 self.state = data.state;
                 self.moveCount++;
@@ -240,7 +243,7 @@ class FreeCellGame {
             var cards = self.state.tableau[colIdx];
             cards.forEach(function(card, cardIdx) {
                 var el = self.createCardElement(card, 'tableau', colIdx, cardIdx);
-                el.style.top = (cardIdx * 25) + 'px';
+                el.style.top = (cardIdx * 40) + 'px';
                 col.appendChild(el);
             });
         });
@@ -267,15 +270,24 @@ class FreeCellGame {
             '<div class="card-bottom"><span class="rank">' + rankStr + '</span><span class="suit">' + suitSymbol + '</span></div>';
 
         el.addEventListener('dragstart', function(e) {
-            // If we have a selected stack, drag the whole stack
-            if (self.selectedStack && self.selectedStack.colIdx === colIdx) {
-                e.dataTransfer.setData('text/plain', JSON.stringify({
-                    fromType: type,
-                    fromIdx: colIdx,
-                    stackMove: true,
-                    numCards: self.selectedStack.numCards
-                }));
+            if (type === 'tableau') {
+                // Tableau cards: drag the entire stack starting from this card
+                var col = self.state.tableau[colIdx];
+                var numCards = col.length - cardIdx;
+                // Only use stack move if dragging multiple cards
+                if (numCards > 1) {
+                    e.dataTransfer.setData('text/plain', JSON.stringify({
+                        fromType: type,
+                        fromIdx: colIdx,
+                        stackMove: true,
+                        numCards: numCards
+                    }));
+                } else {
+                    // Single card from tableau - use normal move
+                    e.dataTransfer.setData('text/plain', JSON.stringify({ fromType: type, fromIdx: colIdx }));
+                }
             } else {
+                // Free cells/foundations: single card move
                 e.dataTransfer.setData('text/plain', JSON.stringify({ fromType: type, fromIdx: colIdx }));
             }
             e.dataTransfer.effectAllowed = 'move';
@@ -311,10 +323,11 @@ class FreeCellGame {
             // First click on tableau - select the stack starting from this card
             var col = this.state.tableau[clickedColIdx];
             if (col && clickedCardIdx >= 0 && clickedCardIdx < col.length) {
-                // Select this card and all cards below it
+                // Select this card and all cards below it (higher index = higher in visual stack)
                 var numCards = col.length - clickedCardIdx;
                 this.selectedStack = {
                     colIdx: clickedColIdx,
+                    cardIdx: clickedCardIdx,
                     numCards: numCards
                 };
                 this.highlightStack(clickedColIdx, clickedCardIdx);
@@ -330,10 +343,10 @@ class FreeCellGame {
             }
         } else if (this.selectedCard) {
             // Single card selected
-            if (this.selectedCard.type === clickedType && this.selectedCard.colIdx === clickedColIdx) {
+            if (this.selectedCard.colIdx === clickedColIdx) {
                 this.clearSelection();
             } else {
-                this.tryMove(this.selectedCard, { type: clickedType, colIdx: clickedColIdx });
+                this.move(this.selectedCard.type, this.selectedCard.colIdx, clickedType, clickedColIdx);
             }
         }
     }

@@ -5,7 +5,7 @@ Provides REST API for the game frontend.
 
 from flask import Flask, jsonify, request, send_file
 from flask_cors import CORS
-from freecell_game import new_game, move_card, undo_move, move_stack
+from freecell_game import new_game, move_card, undo_move, move_stack, supermove
 import os
 
 app = Flask(__name__)
@@ -25,7 +25,11 @@ def index():
 @app.route("/style.css")
 def serve_css():
     """Serve the CSS file"""
-    return send_file(os.path.join(BASE_DIR, "style.css"), mimetype="text/css")
+    response = send_file(os.path.join(BASE_DIR, "style.css"), mimetype="text/css")
+    response.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
+    response.headers["Pragma"] = "no-cache"
+    response.headers["Expires"] = "0"
+    return response
 
 
 @app.route("/game.js")
@@ -95,6 +99,31 @@ def api_move_stack():
         return jsonify({"success": False, "error": "Missing parameters"}), 400
 
     success, message = move_stack(game_state, from_col, to_col, num_cards)
+    return jsonify(
+        {
+            "success": success,
+            "message": message,
+            "state": game_state.to_dict() if success else None,
+        }
+    )
+
+
+@app.route("/api/supermove", methods=["POST"])
+def api_supermove():
+    """Perform a supermove - automatically use free cells to move stacks"""
+    global game_state
+    if game_state is None:
+        return jsonify({"success": False, "error": "No active game"}), 400
+
+    data = request.get_json()
+    from_col = data.get("from_col")
+    to_col = data.get("to_col")
+    num_cards = data.get("num_cards")
+
+    if None in (from_col, to_col, num_cards):
+        return jsonify({"success": False, "error": "Missing parameters"}), 400
+
+    success, message = supermove(game_state, from_col, to_col, num_cards)
     return jsonify(
         {
             "success": success,
