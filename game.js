@@ -275,8 +275,12 @@ class FreeCellGame {
             var numCards = type === 'tableau' ? (col.length - cardIdx) : 1;
             var dragImage = self.createDragImage(type, colIdx, cardIdx, numCards);
             e.dataTransfer.setDragImage(dragImage, 50, 20);
-            // Clean up after drag starts
-            setTimeout(function() { document.body.removeChild(dragImage); }, 0);
+            // Clean up after drag ends
+            el.addEventListener('dragend', function() {
+                if (dragImage.parentNode) {
+                    document.body.removeChild(dragImage);
+                }
+            }, { once: true });
         });
 
         el.addEventListener('dragend', function() {
@@ -287,48 +291,70 @@ class FreeCellGame {
     }
 
     createDragImage(type, colIdx, cardIdx, numCards) {
-        var container = document.createElement('div');
-        container.style.position = 'absolute';
-        container.style.left = '-1000px';
-        container.style.top = '-1000px';
-        container.style.zIndex = '9999';
+        var canvas = document.createElement('canvas');
+        canvas.width = 90;
+        canvas.height = numCards > 1 ? (numCards * 40 + 140) : 180;
+        var ctx = canvas.getContext('2d');
+        ctx.fillStyle = '#fff';
+        ctx.fillRect(0, 0, 90, canvas.height);
 
         if (type === 'tableau' && numCards > 1) {
-            // Stack drag: create container with all cards in stack
             var col = this.state.tableau[colIdx];
             var startIndex = col.length - numCards;
-            container.style.position = 'relative';
-            container.style.width = '90px';
-            container.style.height = (numCards * 40 + 140) + 'px';
-
             for (var i = startIndex; i < col.length; i++) {
-                var card = col[i];
-                var cardEl = this._createCardHTML(card);
-                cardEl.style.position = 'absolute';
-                cardEl.style.top = ((i - startIndex) * 40) + 'px';
-                cardEl.style.left = '0';
-                container.appendChild(cardEl);
+                this._drawCardOnCanvas(ctx, col[i], (i - startIndex) * 40, canvas.height);
             }
         } else {
-            // Single card drag
-            var card = null;
-            if (type === 'tableau') {
-                card = this.state.tableau[colIdx][cardIdx];
-            } else if (type === 'freecell') {
-                card = this.state.free_cells[colIdx];
-            } else if (type === 'foundation') {
-                var fcol = this.state.foundations[colIdx];
-                card = fcol[fcol.length - 1];
-            }
-
-            if (card) {
-                var cardEl = this._createCardHTML(card);
-                container.appendChild(cardEl);
-            }
+            var card = this._getCard(type, colIdx, cardIdx);
+            if (card) this._drawCardOnCanvas(ctx, card, 0, canvas.height);
         }
 
-        document.body.appendChild(container);
-        return container;
+        return canvas;
+    }
+
+    _drawCardOnCanvas(ctx, card, yOffset, totalHeight) {
+        var y = yOffset;
+        // Card background
+        ctx.fillStyle = '#fff';
+        ctx.fillRect(0, y, 90, 180);
+        ctx.strokeStyle = '#333';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(0, y, 90, 180);
+
+        var color = card.color === 'red' ? '#e00' : '#000';
+        ctx.fillStyle = color;
+        ctx.font = 'bold 14px Arial';
+        var rankStr = card.rank === 1 ? 'A' : card.rank === 11 ? 'J' : card.rank === 12 ? 'Q' : card.rank === 13 ? 'K' : String(card.rank);
+        var suitSymbol = card.symbol.slice(-1);
+
+        // Top-left
+        ctx.fillText(rankStr, 5, y + 15);
+        ctx.fillText(suitSymbol, 5, y + 28);
+
+        // Center (large)
+        ctx.font = 'bold 32px Arial';
+        ctx.fillText(suitSymbol, 30, y + 95);
+
+        // Bottom-right (upside down)
+        ctx.save();
+        ctx.translate(80, y + 165);
+        ctx.rotate(Math.PI);
+        ctx.font = 'bold 14px Arial';
+        ctx.fillText(rankStr, 0, 0);
+        ctx.fillText(suitSymbol, 0, 13);
+        ctx.restore();
+    }
+
+    _getCard(type, colIdx, cardIdx) {
+        if (type === 'tableau') {
+            return this.state.tableau[colIdx][cardIdx];
+        } else if (type === 'freecell') {
+            return this.state.free_cells[colIdx];
+        } else if (type === 'foundation') {
+            var fcol = this.state.foundations[colIdx];
+            return fcol[fcol.length - 1];
+        }
+        return null;
     }
 
     _createCardHTML(card) {
