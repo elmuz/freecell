@@ -2,8 +2,6 @@ class FreeCellGame {
     constructor() {
         this.state = null;
         this.moveCount = 0;
-        this.selectedCard = null;
-        this.selectedStack = null;  // {colIdx: int, cards: array, numCards: int}
         this.initElements();
         this.bindEvents();
         this.newGame();
@@ -90,8 +88,6 @@ class FreeCellGame {
                 if (data.success) {
                     self.state = data.state;
                     self.moveCount = 0;
-                    self.selectedCard = null;
-                    self.selectedStack = null;
                     self.updateMoveCounter();
                     self.render();
                     document.getElementById('btn-undo').disabled = true;
@@ -121,8 +117,6 @@ class FreeCellGame {
                 self.moveCount++;
                 self.updateMoveCounter();
                 self.render();
-                self.selectedCard = null;
-                self.selectedStack = null;
                 document.getElementById('btn-undo').disabled = false;
                 if (self.state.won) self.showWin();
             } else {
@@ -154,8 +148,6 @@ class FreeCellGame {
                 self.moveCount++;
                 self.updateMoveCounter();
                 self.render();
-                self.selectedCard = null;
-                self.selectedStack = null;
                 document.getElementById('btn-undo').disabled = false;
                 if (self.state.won) self.showWin();
             } else {
@@ -175,8 +167,6 @@ class FreeCellGame {
                     self.moveCount = Math.max(0, self.moveCount - 1);
                     self.updateMoveCounter();
                     self.render();
-                    self.selectedCard = null;
-                    self.selectedStack = null;
                     if (self.state.move_count === 0) {
                         document.getElementById('btn-undo').disabled = true;
                     }
@@ -251,28 +241,16 @@ class FreeCellGame {
 
     createCardElement(card, type, colIdx, cardIdx) {
         var self = this;
-        var el = document.createElement('div');
-        el.className = 'card ' + card.color;
+        var el = this._createCardHTML(card);
         el.draggable = true;
         el.dataset.type = type;
         el.dataset.colIdx = colIdx;
         el.dataset.cardIdx = cardIdx;
 
-        var rankStr = card.rank;
-        if (card.rank === 1) rankStr = 'A';
-        else if (card.rank === 11) rankStr = 'J';
-        else if (card.rank === 12) rankStr = 'Q';
-        else if (card.rank === 13) rankStr = 'K';
-        var suitSymbol = card.symbol.slice(-1);
-
-        el.innerHTML = '<div class="card-top"><span class="rank">' + rankStr + '</span><span class="suit">' + suitSymbol + '</span></div>' +
-            '<div class="card-center">' + suitSymbol + '</div>' +
-            '<div class="card-bottom"><span class="rank">' + rankStr + '</span><span class="suit">' + suitSymbol + '</span></div>';
-
         el.addEventListener('dragstart', function(e) {
+            var col = type === 'tableau' ? self.state.tableau[colIdx] : null;
             if (type === 'tableau') {
                 // Tableau cards: drag the entire stack starting from this card
-                var col = self.state.tableau[colIdx];
                 var numCards = col.length - cardIdx;
                 // Only use stack move if dragging multiple cards
                 if (numCards > 1) {
@@ -292,104 +270,83 @@ class FreeCellGame {
             }
             e.dataTransfer.effectAllowed = 'move';
             el.classList.add('dragging');
+
+            // Create custom drag image
+            var numCards = type === 'tableau' ? (col.length - cardIdx) : 1;
+            var dragImage = self.createDragImage(type, colIdx, cardIdx, numCards);
+            e.dataTransfer.setDragImage(dragImage, 50, 20);
+            // Clean up after drag starts
+            setTimeout(function() { document.body.removeChild(dragImage); }, 0);
         });
 
         el.addEventListener('dragend', function() {
             el.classList.remove('dragging');
         });
 
-        el.addEventListener('click', function(e) {
-            e.stopPropagation();
-            self.onCardClick(type, colIdx, cardIdx);
-        });
-
         return el;
     }
 
-    onCardClick(clickedType, clickedColIdx, clickedCardIdx) {
-        if (clickedType !== 'tableau') {
-            // For non-tableau, use single card selection
-            if (!this.selectedCard) {
-                this.selectedCard = { type: clickedType, colIdx: clickedColIdx };
-                this.highlightSelected(clickedType, clickedColIdx);
-            } else {
-                this.tryMove(this.selectedCard, { type: clickedType, colIdx: clickedColIdx });
+    createDragImage(type, colIdx, cardIdx, numCards) {
+        var container = document.createElement('div');
+        container.style.position = 'absolute';
+        container.style.left = '-1000px';
+        container.style.top = '-1000px';
+        container.style.zIndex = '9999';
+
+        if (type === 'tableau' && numCards > 1) {
+            // Stack drag: create container with all cards in stack
+            var col = this.state.tableau[colIdx];
+            var startIndex = col.length - numCards;
+            container.style.position = 'relative';
+            container.style.width = '90px';
+            container.style.height = (numCards * 40 + 140) + 'px';
+
+            for (var i = startIndex; i < col.length; i++) {
+                var card = col[i];
+                var cardEl = this._createCardHTML(card);
+                cardEl.style.position = 'absolute';
+                cardEl.style.top = ((i - startIndex) * 40) + 'px';
+                cardEl.style.left = '0';
+                container.appendChild(cardEl);
             }
-            return;
-        }
-
-        // Tableau click - check if we're selecting a stack
-        if (!this.selectedCard && !this.selectedStack) {
-            // First click on tableau - select the stack starting from this card
-            var col = this.state.tableau[clickedColIdx];
-            if (col && clickedCardIdx >= 0 && clickedCardIdx < col.length) {
-                // Select this card and all cards below it (higher index = higher in visual stack)
-                var numCards = col.length - clickedCardIdx;
-                this.selectedStack = {
-                    colIdx: clickedColIdx,
-                    cardIdx: clickedCardIdx,
-                    numCards: numCards
-                };
-                this.highlightStack(clickedColIdx, clickedCardIdx);
-            }
-        } else if (this.selectedStack) {
-            // We have a selected stack, try to move it
-            if (this.selectedStack.colIdx === clickedColIdx) {
-                // Clicking same column - deselect
-                this.clearSelection();
-            } else {
-                // Try to move stack to new column
-                this.moveStack(this.selectedStack.colIdx, clickedColIdx, this.selectedStack.numCards);
-            }
-        } else if (this.selectedCard) {
-            // Single card selected
-            if (this.selectedCard.colIdx === clickedColIdx) {
-                this.clearSelection();
-            } else {
-                this.move(this.selectedCard.type, this.selectedCard.colIdx, clickedType, clickedColIdx);
-            }
-        }
-    }
-
-    highlightStack(colIdx, startCardIdx) {
-        this.clearHighlights();
-        var selector = '[data-type="tableau"][data-col-idx="' + colIdx + '"]';
-        var cards = document.querySelectorAll(selector);
-        // Highlight from startCardIdx to end
-        cards.forEach(function(card) {
-            var cardIdx = parseInt(card.dataset.cardIdx);
-            if (cardIdx >= startCardIdx) {
-                card.style.boxShadow = '0 0 0 3px #FFD700, 0 4px 15px rgba(0,0,0,0.4)';
-            }
-        });
-    }
-
-    highlightSelected(type, colIdx) {
-        this.clearHighlights();
-        var selector = '[data-type="' + type + '"][data-col-idx="' + colIdx + '"]';
-        document.querySelectorAll(selector).forEach(function(el) {
-            el.style.boxShadow = '0 0 0 3px #FFD700, 0 4px 15px rgba(0,0,0,0.4)';
-        });
-    }
-
-    clearHighlights() {
-        document.querySelectorAll('.card').forEach(function(card) { card.style.boxShadow = ''; });
-    }
-
-    clearSelection() {
-        this.clearHighlights();
-        this.selectedCard = null;
-        this.selectedStack = null;
-    }
-
-    tryMove(from, to) {
-        if (from.type === 'tableau' && to.type === 'tableau') {
-            // Tableau to tableau - could be single or stack
-            // For simplicity, use single card move for now
-            this.move(from.type, from.colIdx, to.type, to.colIdx);
         } else {
-            this.move(from.type, from.colIdx, to.type, to.colIdx);
+            // Single card drag
+            var card = null;
+            if (type === 'tableau') {
+                card = this.state.tableau[colIdx][cardIdx];
+            } else if (type === 'freecell') {
+                card = this.state.free_cells[colIdx];
+            } else if (type === 'foundation') {
+                var fcol = this.state.foundations[colIdx];
+                card = fcol[fcol.length - 1];
+            }
+
+            if (card) {
+                var cardEl = this._createCardHTML(card);
+                container.appendChild(cardEl);
+            }
         }
+
+        document.body.appendChild(container);
+        return container;
+    }
+
+    _createCardHTML(card) {
+        var el = document.createElement('div');
+        el.className = 'card ' + card.color;
+
+        var rankStr = card.rank;
+        if (card.rank === 1) rankStr = 'A';
+        else if (card.rank === 11) rankStr = 'J';
+        else if (card.rank === 12) rankStr = 'Q';
+        else if (card.rank === 13) rankStr = 'K';
+        var suitSymbol = card.symbol.slice(-1);
+
+        el.innerHTML = '<div class="card-top"><span class="rank">' + rankStr + '</span><span class="suit">' + suitSymbol + '</span></div>' +
+            '<div class="card-center">' + suitSymbol + '</div>' +
+            '<div class="card-bottom"><span class="rank">' + rankStr + '</span><span class="suit">' + suitSymbol + '</span></div>';
+
+        return el;
     }
 
     updateMoveCounter() {

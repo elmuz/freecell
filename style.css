@@ -106,12 +106,12 @@ button {
 
 .card-area {
     display: flex;
-    gap: 12px;
+    gap: 8px;
 }
 
 .cell, .foundation {
     width: 100px;
-    height: 150px;
+    height: 190px;
     border: 2px dashed rgba(255,255,255,0.3);
     border-radius: 10px;
     background: rgba(0,0,0,0.15);
@@ -130,7 +130,7 @@ button {
 #tableau {
     display: grid;
     grid-template-columns: repeat(8, 1fr);
-    gap: 10px;
+    gap: 15px;
 }
 
 .tableau-column {
@@ -161,17 +161,13 @@ button {
 .card.red { color: #e00; }
 .card.black { color: #000; }
 
-/* Resize cards in free cells and foundations to fit containers */
-.cell .card, .foundation .card {
-    width: 90px;
-    height: 140px;
-    padding: 5px;
-}
-.cell .card .rank, .foundation .card .rank {
-    font-size: 24px;
-}
-.cell .card .suit, .foundation .card .suit {
+/* Unified card rank/suit styles for all cards */
+.card .rank {
     font-size: 20px;
+    font-weight: 700;
+}
+.card .suit {
+    font-size: 16px;
 }
 
 .card .card-top, .card .card-bottom {
@@ -186,25 +182,7 @@ button {
     transform: rotate(180deg);
 }
 
-.card .rank {
-    font-size: 36px;
-    font-weight: 700;
-}
-
-.card .suit {
-    font-size: 32px;
-    margin-top: -2px;
-}
-
-.card .card-center {
-    position: absolute;
-    top: 50%;
-    left: 50%;
-    transform: translate(-50%, -50%);
-    font-size: 64px;
-    opacity: 0.3;
-}
-
+/* Tableau-specific: make card fill column width */
 .tableau-column .card {
     height: 180px;
     left: 5px;
@@ -212,11 +190,13 @@ button {
     width: auto;
     padding: 8px;
 }
-.tableau-column .card .rank {
-    font-size: 20px;
-}
-.tableau-column .card .suit {
-    font-size: 16px;
+.card .card-center {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    font-size: 64px;
+    opacity: 0.3;
 }
 
 #win-overlay {
