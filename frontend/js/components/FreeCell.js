@@ -1,0 +1,133 @@
+/**
+ * Custom Element: <free-cell>
+ * Single card slot (1 card max)
+ * Drop target for any card
+ */
+import gameState from '../state/gameState.js';
+
+class FreeCell extends HTMLElement {
+    static get observedAttributes() {
+        return ['cell-index'];
+    }
+
+    constructor() {
+        super();
+        this.attachShadow({ mode: 'open' });
+        this.cellIndex = parseInt(this.getAttribute('cell-index')) || 0;
+    }
+
+    connectedCallback() {
+        gameState.addEventListener('state-changed', () => this.render());
+        this.render();
+        this.setupDrop();
+    }
+
+    attributeChangedCallback() {
+        this.render();
+    }
+
+    render() {
+        const card = gameState.freeCells[this.cellIndex];
+        this.shadowRoot.innerHTML = `
+            <style>
+                :host {
+                    display: block;
+                    width: 80px;
+                    height: 120px;
+                    border: 2px dashed #666;
+                    border-radius: 8px;
+                    padding: 0;
+                    box-sizing: border-box;
+                    background: rgba(255,255,255,0.1);
+                }
+                .empty {
+                    width: 100%;
+                    height: 100%;
+                    display: flex;
+                    align-items: center;
+                    justify-content: center;
+                    color: #aaa;
+                    font-size: 20px;
+                }
+            </style>
+            ${card ? `
+                <game-card
+                    card-id="${card.id}"
+                    suit="${card.suit}"
+                    rank="${card.rank}"
+                    color="${card.color}"
+                    face-up="${card.isFaceUp}"
+                ></game-card>
+            ` : `
+                <div class="empty">F${this.cellIndex + 1}</div>
+            `}
+        `;
+
+        if (card) {
+            setTimeout(() => {
+                const cardEl = this.shadowRoot.querySelector('game-card');
+                if (cardEl) {
+                    cardEl.addEventListener('dragstart', (e) => {
+                        this.handleCardDragStart(e);
+                    });
+                }
+            }, 0);
+        }
+    }
+
+    setupDrop() {
+        this.addEventListener('dragover', (e) => {
+            e.preventDefault();
+            e.dataTransfer.dropEffect = 'move';
+            this.style.borderColor = '#ff0';
+        });
+
+        this.addEventListener('dragleave', () => {
+            this.style.borderColor = '#666';
+        });
+
+        this.addEventListener('drop', async (e) => {
+            e.preventDefault();
+            this.style.borderColor = '#666';
+            const data = e.dataTransfer.getData('text/plain');
+            if (!data) return;
+
+            try {
+                const parsed = JSON.parse(data);
+                let sourceType, sourceIdx;
+
+                if (parsed.source === 'tableau') {
+                    sourceType = 'tableau';
+                    sourceIdx = parsed.columnIndex;
+                } else if (parsed.source === 'freecell') {
+                    sourceType = 'freecell';
+                    sourceIdx = parsed.cellIndex;
+                } else if (parsed.source === 'foundation') {
+                    sourceType = 'foundation';
+                    sourceIdx = parsed.foundationIndex;
+                } else {
+                    return;
+                }
+
+                console.log(`Moving from ${sourceType} ${sourceIdx} to free cell ${this.cellIndex}`);
+                await gameState.move(sourceType, sourceIdx, 'freecell', this.cellIndex);
+            } catch (err) {
+                console.error('Error during drop:', err);
+            }
+        });
+    }
+
+    handleCardDragStart(e) {
+        const card = gameState.freeCells[this.cellIndex];
+        if (!card) return;
+
+        const dragData = {
+            source: 'freecell',
+            cellIndex: this.cellIndex
+        };
+        e.dataTransfer.setData('text/plain', JSON.stringify(dragData));
+        e.dataTransfer.effectAllowed = 'move';
+    }
+}
+
+customElements.define('free-cell', FreeCell);

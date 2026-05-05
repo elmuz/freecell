@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>FreeCell - Microsoft Style</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        body {
+            /* Green felt background like Microsoft FreeCell */
+            background: #1a7b1a;
+            min-height: 100vh;
+            font-family: Arial, sans-serif;
+            color: white;
+        }
+        #app {
+            padding: 20px;
+        }
+    </style>
+</head>
+<body>
+    <div id="app">
+        <game-board></game-board>
+    </div>
+
+    <!-- Load components in order -->
+    <script type="module" src="js/state/gameState.js"></script>
+    <script type="module" src="js/components/Card.js"></script>
+    <script type="module" src="js/components/TableauColumn.js"></script>
+    <script type="module" src="js/components/FreeCell.js"></script>
+    <script type="module" src="js/components/Foundation.js"></script>
+    <script type="module" src="js/components/Board.js"></script>
+    <script type="module" src="js/app.js"></script>
+</body>
+</html>
