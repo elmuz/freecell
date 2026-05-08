@@ -20,6 +20,7 @@ class GameCard extends HTMLElement {
     connectedCallback() {
         this.render();
         this.setupDrag();
+        this.setupDoubleClick();
     }
 
     /**
@@ -90,6 +91,82 @@ class GameCard extends HTMLElement {
                 ` : ''}
             </div>
         `;
+    }
+
+    /**
+     * Setup double-click to move card to its foundation
+     */
+    setupDoubleClick() {
+        const cardEl = this.shadowRoot.querySelector('.card');
+        const suit = this.getAttribute('suit');
+        const rank = this.getAttribute('rank');
+        const cardId = this.getAttribute('card-id');
+
+        // Determine foundation index based on suit
+        const suitToFoundationIdx = {
+            'hearts': 0,
+            'diamonds': 1,
+            'clubs': 2,
+            'spades': 3,
+        };
+        const foundationIdx = suitToFoundationIdx[suit];
+
+        cardEl.addEventListener('dblclick', async (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            console.log(`Double-clicked: ${cardId}, attempting move to foundation ${foundationIdx}`);
+
+            // Check if move is valid
+            const foundation = gameState.foundations[foundationIdx] || [];
+            const topCard = foundation.length > 0 ? foundation[foundation. length - 1] : null;
+
+            // Check if card can go to this foundation
+            const rankOrder = ['A', '2', '3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K'];
+            const cardRankIdx = rankOrder.indexOf(rank);
+
+            let canMove = false;
+            if (!topCard && rank === 'A') {
+                // Ace to empty foundation
+                canMove = true;
+            } else if (topCard && topCard.suit === suit) {
+                // Same suit, check if next rank
+                const topRankIdx = rankOrder.indexOf(topCard.rank);
+                if (cardRankIdx === topRankIdx + 1) {
+                    canMove = true;
+                }
+            }
+
+            if (!canMove) {
+                console.log(`Cannot move ${cardId} to foundation ${foundationIdx}: invalid move`);
+                return; // Do nothing if not valid
+            }
+
+            // Determine source (where is this card currently?)
+            // Check if it's in a free cell
+            for (let i = 0; i < gameState.freeCells.length; i++) {
+                if (gameState.freeCells[i] && gameState.freeCells[i].id === cardId) {
+                    console.log(`Moving ${cardId} from freecell ${i} to foundation ${foundationIdx}`);
+                    await gameState.move('freecell', i, 'foundation', foundationIdx);
+                    return;
+                }
+            }
+
+            // Check if it's in a tableau column
+            for (let colIdx = 0; colIdx < gameState.tableau.length; colIdx++) {
+                const col = gameState.tableau[colIdx];
+                if (col && col.length > 0) {
+                    const topCardInCol = col[col.length - 1];
+                    if (topCardInCol.id === cardId) {
+                        console.log(`Moving ${cardId} from tableau ${colIdx} to foundation ${foundationIdx}`);
+                        await gameState.move('tableau', colIdx, 'foundation', foundationIdx);
+                        return;
+                    }
+                }
+            }
+
+            // Check if it's in a foundation (already there, do nothing)
+            console.log(`Card ${cardId} is already in foundation ${foundationIdx} or source not found`);
+        });
     }
 
     /**

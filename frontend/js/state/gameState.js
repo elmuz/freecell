@@ -39,17 +39,20 @@ class GameState extends EventTarget {
      * Make a move via API
      */
     async move(sourceType, sourceIdx, targetType, targetIdx, numCards = 1) {
+        console.log('gameState.move called:', { sourceType, sourceIdx, targetType, targetIdx, numCards });
         try {
+            const payload = {
+                source_type: sourceType,
+                source_idx: sourceIdx,
+                target_type: targetType,
+                target_idx: targetIdx,
+                num_cards: numCards,
+            };
+            console.log('Sending payload:', JSON.stringify(payload));
             const response = await fetch('/api/move', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    source_type: sourceType,
-                    source_idx: sourceIdx,
-                    target_type: targetType,
-                    target_idx: targetIdx,
-                    num_cards: numCards
-                })
+                body: JSON.stringify(payload),
             });
             
             if (!response.ok) {
@@ -83,4 +86,12 @@ class GameState extends EventTarget {
 }
 
 // Export singleton instance
-export default new GameState();
+const gameStateInstance = new GameState();
+export default gameStateInstance;
+
+// Expose to window for debugging (inline scripts)
+if (typeof window !== 'undefined') {
+    window.gameState = gameStateInstance;
+    window.gameStateDeal = () => gameStateInstance.deal();
+    console.log('gameState exposed to window.gameState');
+}

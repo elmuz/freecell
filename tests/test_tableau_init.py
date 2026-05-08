@@ -1,8 +1,15 @@
 """Test tableau initialization."""
+
 # Simulate the type annotation and assignment
 tableau = [
-    [], [], [],  # 3 columns
-    [], [], [], [], []  # 5 columns (total 8)
+    [],
+    [],
+    [],  # 3 columns
+    [],
+    [],
+    [],
+    [],
+    [],  # 5 columns (total 8)
 ]
 
 print(f"tableau has {len(tableau)} columns")

@@ -20,10 +20,40 @@
         #app {
             padding: 20px;
         }
+        .toolbar {
+            display: flex;
+            gap: 10px;
+            margin-bottom: 20px;
+            align-items: center;
+        }
+        .toolbar button {
+            padding: 8px 16px;
+            font-size: 14px;
+            cursor: pointer;
+            border: 1px solid #fff;
+            border-radius: 4px;
+            background: rgba(255,255,255,0.2);
+            color: white;
+        }
+        .toolbar button:hover {
+            background: rgba(255,255,255,0.4);
+        }
+        .toolbar button:disabled {
+            opacity: 0.5;
+            cursor: not-allowed;
+        }
+        #status-msg {
+            color: #ff0;
+            font-size: 14px;
+        }
     </style>
 </head>
 <body>
     <div id="app">
+        <div class="toolbar">
+            <button id="new-game-btn" disabled>New Game</button>
+            <span id="status-msg">Loading...</span>
+        </div>
         <game-board></game-board>
     </div>
 

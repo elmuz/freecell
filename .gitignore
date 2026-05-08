@@ -12,3 +12,13 @@ wheels/
 # Coverage and test caches
 .coverage
 .pytest_cache/
+.ruff_cache/
+
+# IDE
+.idea/
+
+# Frontend/node (if any in future)
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*

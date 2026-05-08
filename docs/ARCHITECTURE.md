@@ -1,40 +1,64 @@
 # FreeCell Web App Architecture
 
 ## Overview
-Self-contained FreeCell web application with Python backend and Svelte frontend. No runtime external requests; all dependencies are bundled locally.
+Self-contained FreeCell web application with Python FastAPI backend and vanilla JavaScript frontend. No runtime external requests; all dependencies are bundled locally.
 
 ## Tech Stack
 ### Backend
-- Python 3.12+ (managed via uv)
-- FastAPI: Serve static frontend files, optional game logic API (in-memory state, no database)
+- Python 3.13+ (managed via uv)
+- FastAPI: Serve static frontend files, game logic API (in-memory state, no database)
 - Uvicorn: ASGI server
 
 ### Frontend
 - Vanilla JavaScript (ES6+): Custom elements for components, no framework/build tool required
-- CSS Transitions/Animations: For card drag/stack transitions
+- CSS: Inline styles in JS components for encapsulation
 - Node.js built-in `node:test`: For component testing (no npm required)
 - All code is static, no external requests, no build step needed
 
+## Project Structure
+```
+freecell/
+├── main.py                          # FastAPI backend (in-memory game state)
+├── pyproject.toml                   # Python dependencies (uv), tool config
+├── README.md                         # Comprehensive documentation
+├── CONTRIBUTING.md                   # Development guidelines
+├── CODE_OF_CONDUCT.md                # Community standards
+├── .pre-commit-config.yaml          # Hooks: ruff, ty, pytest
+├── .gitignore                        # Git ignore patterns
+├── tests/                            # Backend tests (pytest)
+│   ├── test_game_logic.py           # 35 tests: game rules, API, win condition
+│   ├── test_init.py                # Debug script
+│   └── test_tableau_init.py       # Debug script
+├── frontend/
+│   ├── index.html                   # Entry point (green felt background)
+│   └── js/
+│       ├── app.js                   # App bootstrap, "New Game" button handler
+│       ├── components/              # Custom elements (all contain hyphen)
+│       │   ├── Card.js             # <game-card> — 80×120px, rank/suit top-left
+│       │   ├── TableauColumn.js    # <tableau-column> — 8 cols, 30px stack offset
+│       │   ├── FreeCell.js         # <free-cell> — 4 slots, 1 card max
+│       │   ├── Foundation.js       # <game-foundation> — A→K by suit, suit hint
+│       │   └── Board.js            # <game-board> — orchestrates layout
+│       ├── state/
+│       │   └── gameState.js       # Singleton state, API sync, window.gameState
+│       └── tests/                  # 45 node:test frontend unit tests
+│           ├── card.test.js        # Card component tests
+│           ├── tableau.test.js    # Tableau stacking tests
+│           ├── dnd.test.js        # Drag-and-drop tests
+│           ├── gameState.test.js  # GameState tests
+│           ├── integration.test.js # API integration tests
+│           └── setup.test.js     # Test setup verification
+└── docs/
+    └── ARCHITECTURE.md            # This file
+```
+
 ## Component Hierarchy
 ```
-frontend/
-├── index.html          # Entry point
-├── css/
-│   └── style.css       # Global styles, board layout, card styling
-├── js/
-│   ├── components/
-│   │   ├── Card.js        # Custom element: <game-card>
-│   │   ├── TableauColumn.js # Custom element: <tableau-column>
-│   │   ├── FreeCell.js     # Custom element: <free-cell>
-│   │   ├── Foundation.js   # Custom element: <foundation>
-│   │   └── Board.js        # Custom element: <game-board>
-│   ├── state/
-│   │   └── gameState.js    # Game state management (singleton)
-│   ├── app.js             # Entry point, initializes board
-│   └── tests/
-│       ├── card.test.js    # Card component tests
-│       ├── tableau.test.js # Tableau stacking tests
-│       └── dnd.test.js    # Drag-and-drop tests
+<game-board>
+├── <free-cell> × 4        (freeCells in gameState)
+├── <game-foundation> × 4  (foundations in gameState)
+└── <tableau-column> × 8   (tableau in gameState)
+    └── <game-card> × N     (cards in column, 30px offset)
 ```
 
 ## Data Models
@@ -45,46 +69,157 @@ frontend/
  * @property {string} id - Unique ID (e.g., "hearts-A")
  * @property {string} suit - 'hearts' | 'diamonds' | 'clubs' | 'spades'
  * @property {string} rank - 'A' | '2' | ... | 'K'
- * @property {string} color - 'red' | 'black' (derived)
- * @property {boolean} isFaceUp - Whether card is face up
+ * @property {string} color - 'red' | 'black' (derived from suit)
+ * @property {boolean} isFaceUp - Whether card is face up (always true in FreeCell)
  */
 ```
 
-### GameState
-```javascript
-/**
- * @typedef {Object} GameState
- * @property {(Card|null)[]} freeCells - 4 slots, null = empty
- * @property {Card[][]} foundations - 4 arrays (one per suit), ascending A-K
- * @property {Card[][]} tableau - 8 arrays (tableau columns)
- */
+### GameState (Python Backend)
+```python
+class GameState:
+    free_cells: List[Optional[Card]] = [None] * 4
+    foundations: List[List[Card]] = [[], [], [], []]
+    tableau: List[List[Card]] = [[]] * 8
+    suit_to_foundation: Dict[str, int]  # suit -> foundation index
 ```
+
+### GameState (JavaScript Frontend Singleton)
+```javascript
+class GameState extends EventTarget {
+    freeCells: (Card | null)[];  // 4 slots
+    foundations: Card[][];        // 4 arrays (one per suit)
+    tableau: Card[][];           // 8 arrays (tableau columns)
+}
+```
+
+## Features Implemented
+### Core Gameplay
+- ✅ Deal 52-card deck into 8 tableau columns (4×7 + 4×6 cards)
+- ✅ Drag-and-drop cards between tableau, free cells, foundations
+- ✅ Stack moves with FreeCell rule: `(free_cells + 1) × 2^(empty_columns)`
+- ✅ Win detection (all foundations complete)
+
+### UI Features
+- ✅ "New Game" button with status messages
+- ✅ Green felt background (#1a7b1a)
+- ✅ Card styling: 80×120px, rank/suit at (4px, 6px), red/black colors
+- ✅ Tableau stack offset: 30px per card, z-index ordering
+- ✅ Empty foundation suit hints (♥♦♣♠ symbols)
+- ✅ Double-click card → auto-move to correct foundation (if valid)
+
+### Debug/Dev Features
+- ✅ Debug logging in backend `move_card()` (toggleable)
+- ✅ Debug logging in frontend `gameState.move()`
+- ✅ `window.gameState` exposed for console debugging
+- ✅ "New Game" button event listener with error handling
 
 ## Drag-and-Drop Approach
-- Use native HTML Drag and Drop API (no third-party libraries)
-- Drag data: `dataTransfer.setData('text/plain', cardId)` for single cards; `JSON.stringify(stackIds)` for stacks
-- Drop targets: FreeCell, Foundation, TableauColumn custom elements
-- State updates on drop: Move card/stack from source to target (no validation for POC)
+- Uses native HTML Drag and Drop API (no third-party libraries)
+- **Drag data format:**
+  - Single card: `JSON.stringify({ source: 'tableau', columnIndex: N, cardIndex: M })`
+  - Stack: `JSON.stringify({ source: 'tableau', columnIndex: N, stackIds: [...] })`
+  - Free cell: `JSON.stringify({ source: 'freecell', cellIndex: N })`
+  - Foundation: `JSON.stringify({ source: 'foundation', foundationIndex: N })`
+- **Drop targets:** FreeCell, Foundation, TableauColumn custom elements
+- **Stack move validation:** Backend checks bottom card of stack against target
 
 ## State Management
-- Singleton `gameState` object in `js/state/gameState.js`
-- DOM updates via custom element lifecycle methods (`connectedCallback`, `disconnectedCallback`)
-- Event-driven updates: Dispatch/follow custom events (e.g., `card-dragged`, `card-dropped`)
+- **Backend:** In-memory `GameState` object (single game instance)
+- **Frontend:** Singleton `gameState` object in `js/state/gameState.js`
+- **Sync:** Frontend calls API, receives full state, dispatches `'state-changed'` event
+- **Components:** Listen to `'state-changed'`, re-render on change
+
+## API Endpoints
+All endpoints return JSON.
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| GET | `/` | Serves `frontend/index.html` (static files) |
+| POST | `/api/deal` | Deal new game, returns state |
+| POST | `/api/move` | Make a move, returns updated state or 400 |
+| GET | `/api/state` | Get current game state |
+| GET | `/api/check-win` | Check if game is won |
+
+### Move Request Body
+```json
+{
+  "source_type": "tableau | freecell | foundation",
+  "source_idx": 0,
+  "target_type": "tableau | freecell | foundation",
+  "target_idx": 1,
+  "num_cards": 2
+}
+```
 
 ## Testing Strategy
-### Frontend Tests
-- Use Node.js built-in `node:test` runner
-- Use `jsdom` for DOM simulation (install via minimal local setup if needed, or test in browser)
-- Test cases:
-  - Card component: Correct rank/suit rendering, color, no visibility issues
-  - TableauColumn: Correct card stacking offsets (~30px per card)
-  - DnD: Programmatic drag/drop events, state updates
+### Backend Tests (pytest)
+- **Location:** `tests/test_game_logic.py`
+- **Count:** 35 tests
+- **Coverage:** 91% (target: 80%)
+- **Run:** `uv run pytest tests/test_game_logic.py -v`
 
-### Backend Tests
-- Pytest for FastAPI static file serving
+### Frontend Tests (node:test)
+- **Location:** `frontend/js/tests/*.test.js`
+- **Count:** 45 tests
+- **Run:** `node --test frontend/js/tests/*.test.js`
+
+### Test Topics
+- Card rendering (80×120px, rank/suit positioning, color contrast)
+- Tableau stacking (30px offset, z-index ordering)
+- Drag-and-drop data formats across all sources
+- `gameState.move()` API integration
+- Stack move validation (FreeCell rule)
+- Win condition detection
 
 ## Build & Run Instructions
-1. Install Python dependencies: `uv sync`
-2. (No frontend build step: vanilla JS, no npm required)
-3. Run backend: `uv run uvicorn main:app --reload`
-4. Access app at `http://localhost:8000` (backend serves static frontend files)
+### Prerequisites
+- Python 3.13+
+- `uv` (or use `pip` with pyproject.toml)
+- Node.js 20+ (for frontend tests only)
+
+### Quick Start
+```bash
+# Install dependencies
+uv sync --group dev
+
+# Run backend (serves frontend at http://localhost:8000)
+uv run uvicorn main:app --reload
+
+# Run backend tests
+uv run pytest tests/ -v
+
+# Run frontend tests
+node --test frontend/js/tests/*.test.js
+```
+
+### Pre-commit Checks
+```bash
+# Install hooks
+uv run pre-commit install
+
+# Run all hooks
+uv run pre-commit run --all-files
+```
+
+## Stack Notation Convention
+We use `[X, Y]` to denote a stack where **Y is the top (visible) card**, X below:
+- `[8, 7]` = 7 on top of 8 (7 partially covers 8)
+- `[K, Q, J]` = J on top, then Q, then K (bottom)
+
+This matches FreeCell convention used in solver literature.
+
+## Known Limitations
+- Single game instance (in-memory, one game per server)
+- No undo/redo history
+- No move counter or timer
+- No AI hints or solver integration
+- No persistent games (localStorage/IndexedDB)
+
+## Future Enhancements
+- [ ] Move history & undo stack
+- [ ] Keyboard shortcuts
+- [ ] Move counter & timer
+- [ ] Game seed parameter (`/api/deal?seed=12345`)
+- [ ] Auto-move to foundations
+- [ ] Win celebration animation
+- [ ] AI hint system

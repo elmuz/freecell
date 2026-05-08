@@ -116,7 +116,7 @@ class TableauColumn extends HTMLElement {
                     return;
                 }
 
-                console.log(`Moving from ${sourceType} ${sourceIdx} to tableau ${this.columnIndex}`);
+                console.log(`Moving from ${sourceType} ${sourceIdx} to tableau ${this.columnIndex}, numCards=${numCards}`);
                 await gameState.move(sourceType, sourceIdx, 'tableau', this.columnIndex, numCards);
             } catch (err) {
                 console.error('Error during drop:', err);
@@ -135,6 +135,7 @@ class TableauColumn extends HTMLElement {
             cardIndex: cardIndex,
             stackIds: stackIds
         };
+        console.log('Drag start from tableau:', dragData);
         e.dataTransfer.setData('text/plain', JSON.stringify(dragData));
         e.dataTransfer.effectAllowed = 'move';
     }
