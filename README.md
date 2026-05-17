@@ -215,9 +215,11 @@ Hooks include:
 
 ## Stack Notation
 
-We use `[X,Y]` to denote a stack where **Y is the top (visible) card**, X below:
+We use `[X,Y,Z]` to denote a stack where **Z is the top (visible) card**, Y is middle, X is below:
 - `[8,7]` = 7 on top of 8 (7 partially covers 8)
 - `[K,Q,J]` = J on top, then Q, then K (bottom)
+- For 3+ cards: `[10♦, 9♣, 8♥]` = 8♥ top (visible), 9♣ middle, 10♦ bottom
+- For stack moves: stacking [X,Y,Z] on tableu means Z goes first to form sequence
 
 This matches FreeCell convention used in solver literature.
 
