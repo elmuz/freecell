@@ -73,10 +73,10 @@ test('All components render rank + suit at top-left', () => {
     });
 });
 
-test('TableauColumn uses 30px offset for stacking', () => {
+test('TableauColumn uses 56px offset for stacking', () => {
     const tableauPath = path.join(process.cwd(), 'frontend', 'js', 'components', 'TableauColumn.js');
     const tableauContent = fs.readFileSync(tableauPath, 'utf-8');
-    assert.ok(tableauContent.includes('const cardOffset = 30;'), 'Should use 30px card offset');
+    assert.ok(tableauContent.includes('const cardOffset = 56;'), 'Should use 56px card offset');
 });
 
 test('Components call gameState.move() for moves', () => {
@@ -87,4 +87,45 @@ test('Components call gameState.move() for moves', () => {
         const content = fs.readFileSync(compPath, 'utf-8');
         assert.ok(content.includes('gameState.move('), `${comp} should call gameState.move()`);
     });
+});
+
+// -- Partial resolve tests --
+
+test('gameState.js has partialResolve() method', () => {
+    assert.ok(gameStateContent.includes('async partialResolve()'), 'gameState should have partialResolve method');
+});
+
+test('gameState.js has canPartialResolve() method', () => {
+    assert.ok(gameStateContent.includes('async canPartialResolve()'), 'gameState should have canPartialResolve method');
+});
+
+test('gameState.js partialResolve calls /api/partial-resolve', () => {
+    assert.ok(gameStateContent.includes("fetch('/api/partial-resolve'"), 'partialResolve should POST to /api/partial-resolve');
+});
+
+test('gameState.js canPartialResolve calls /api/can-partial-resolve', () => {
+    assert.ok(gameStateContent.includes("fetch('/api/can-partial-resolve'"), 'canPartialResolve should GET /api/can-partial-resolve');
+});
+
+// -- Solvability tests --
+
+test('gameState.js has solvabilityStatus() method', () => {
+    assert.ok(gameStateContent.includes('async solvabilityStatus()'), 'gameState should have solvabilityStatus method');
+});
+
+test('gameState.js solvabilityStatus calls /api/solvability-status', () => {
+    assert.ok(gameStateContent.includes("fetch('/api/solvability-status'"), 'solvabilityStatus should GET /api/solvability-status');
+});
+
+test('gameState.js has solvabilityPath() method', () => {
+    assert.ok(gameStateContent.includes('async solvabilityPath(depth'), 'gameState should have solvabilityPath method');
+});
+
+test('gameState.js solvabilityPath calls /api/solvability-path', () => {
+    assert.ok(gameStateContent.includes('/api/solvability-path'), 'solvabilityPath should fetch /api/solvability-path');
+});
+
+test('gameState.js solvabilityPath passes depth and maxNodes params', () => {
+    assert.ok(gameStateContent.includes('depth='), 'solvabilityPath should pass depth query param');
+    assert.ok(gameStateContent.includes('max_nodes='), 'solvabilityPath should pass max_nodes query param');
 });

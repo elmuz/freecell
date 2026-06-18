@@ -24,9 +24,9 @@ test('Card component has correct text color to avoid visibility issues', () => {
     assert.ok(cardJsContent.includes('color: ${color === \'red\' ? \'#e00\' : \'#000\'}'), 'Card should have explicit text color');
 });
 
-test('Card component is 80x120px', () => {
-    assert.ok(cardJsContent.includes('width: 80px;'), 'Card width should be 80px');
-    assert.ok(cardJsContent.includes('height: 120px;'), 'Card height should be 120px');
+test('Card component is 150x210px', () => {
+    assert.ok(cardJsContent.includes('width: 150px;'), 'Card width should be 150px');
+    assert.ok(cardJsContent.includes('height: 210px;'), 'Card height should be 210px');
 });
 
 test('Card component uses inline-block display', () => {

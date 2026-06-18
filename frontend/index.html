@@ -18,17 +18,17 @@
             color: white;
         }
         #app {
-            padding: 20px;
+            padding: 36px;
         }
         .toolbar {
             display: flex;
-            gap: 10px;
-            margin-bottom: 20px;
+            gap: 16px;
+            margin-bottom: 36px;
             align-items: center;
         }
         .toolbar button {
-            padding: 8px 16px;
-            font-size: 14px;
+            padding: 14px 28px;
+            font-size: 20px;
             cursor: pointer;
             border: 1px solid #fff;
             border-radius: 4px;
@@ -52,18 +52,25 @@
     <div id="app">
         <div class="toolbar">
             <button id="new-game-btn" disabled>New Game</button>
+            <button id="reset-btn" disabled>Reset</button>
+            <button id="undo-btn" disabled>Undo</button>
+            <button id="redo-btn" disabled>Redo</button>
+            <button id="solve-btn" disabled>Solve</button>
             <span id="status-msg">Loading...</span>
         </div>
         <game-board></game-board>
     </div>
+    <win-notification></win-notification>
 
-    <!-- Load components in order -->
-    <script type="module" src="js/state/gameState.js"></script>
-    <script type="module" src="js/components/Card.js"></script>
-    <script type="module" src="js/components/TableauColumn.js"></script>
-    <script type="module" src="js/components/FreeCell.js"></script>
-    <script type="module" src="js/components/Foundation.js"></script>
-    <script type="module" src="js/components/Board.js"></script>
-    <script type="module" src="js/app.js"></script>
+    <!-- Load state first, then components, then app entry -->
+    <script type="module" src="../js/state/gameState.js"></script>
+    <script type="module" src="../js/state/selectionState.js"></script>
+    <script type="module" src="../js/components/Card.js"></script>
+    <script type="module" src="../js/components/TableauColumn.js"></script>
+    <script type="module" src="../js/components/FreeCell.js"></script>
+    <script type="module" src="../js/components/Foundation.js"></script>
+    <script type="module" src="../js/components/WinNotification.js"></script>
+    <script type="module" src="../js/components/Board.js"></script>
+    <script type="module" src="../js/app.js"></script>
 </body>
 </html>

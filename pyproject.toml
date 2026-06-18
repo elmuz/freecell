@@ -19,8 +19,8 @@ dev = [
 ]
 
 [tool.pytest.ini_options]
-testpaths = ["tests", "frontend/js/tests"]
-python_files = ["test_*.py", "*_test.py"]
+testpaths = ["tests"]
+python_files = ["test_*.py", "conftest.py", "*_test.py"]
 pythonpath = ["."]
 
 [tool.coverage.run]

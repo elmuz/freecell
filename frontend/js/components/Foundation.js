@@ -4,6 +4,7 @@
  * Shows suit symbol in empty slots
  */
 import gameState from '../state/gameState.js';
+import selectionState from '../state/selectionState.js';
 
 class Foundation extends HTMLElement {
     static get observedAttributes() {
@@ -17,12 +18,16 @@ class Foundation extends HTMLElement {
         // Map foundation index to suit symbol
         this.suitSymbols = ['♥', '♦', '♣', '♠'];
         this.suitNames = ['hearts', 'diamonds', 'clubs', 'spades'];
+        // Mouse tracking for tap detection (distinguish tap from drag)
+        this._tapStartX = null;
+        this._tapStartY = null;
     }
 
     connectedCallback() {
         gameState.addEventListener('state-changed', () => this.render());
         this.render();
         this.setupDrop();
+        this.setupTapDetection();
     }
 
     attributeChangedCallback() {
@@ -39,13 +44,14 @@ class Foundation extends HTMLElement {
             <style>
                 :host {
                     display: block;
-                    width: 80px;
-                    height: 120px;
+                    width: 150px;
+                    height: 210px;
                     border: 2px dashed #666;
                     border-radius: 8px;
                     padding:0;
                     box-sizing: border-box;
                     background: rgba(255,255,255,0.1);
+                    touch-action: none;
                 }
                 .empty {
                     width: 100%;
@@ -68,6 +74,8 @@ class Foundation extends HTMLElement {
                     rank="${topCard.rank}"
                     color="${topCard.color}"
                     face-up="${topCard.isFaceUp}"
+                    drag-source="foundation"
+                    drag-index="${this.foundationIndex}"
                 ></game-card>
             ` : `
                 <div class="empty">
@@ -76,16 +84,6 @@ class Foundation extends HTMLElement {
             `}
         `;
 
-        if (topCard) {
-            setTimeout(() => {
-                const cardEl = this.shadowRoot.querySelector('game-card');
-                if (cardEl) {
-                    cardEl.addEventListener('dragstart', (e) => {
-                        this.handleCardDragStart(e);
-                    });
-                }
-            }, 0);
-        }
     }
 
     setupDrop() {
@@ -130,17 +128,26 @@ class Foundation extends HTMLElement {
         });
     }
 
-    handleCardDragStart(e) {
-        const cards = gameState.foundations[this.foundationIndex];
-        if (!cards.length) return;
+    setupTapDetection() {
+        // Track mousedown position to distinguish tap from drag
+        this.addEventListener('mousedown', (e) => {
+            this._tapStartX = e.clientX;
+            this._tapStartY = e.clientY;
+        });
 
-        const topCard = cards[cards.length - 1];
-        const dragData = {
-            source: 'foundation',
-            foundationIndex: this.foundationIndex
-        };
-        e.dataTransfer.setData('text/plain', JSON.stringify(dragData));
-        e.dataTransfer.effectAllowed = 'move';
+        // On click (after mouseup without significant movement), select the card
+        this.addEventListener('click', (e) => {
+            const dx = Math.abs(e.clientX - this._tapStartX);
+            const dy = Math.abs(e.clientY - this._tapStartY);
+            if (dx < 5 && dy < 5) {
+                const cards = gameState.foundations[this.foundationIndex];
+                if (cards.length > 0) {
+                    const topCard = cards[cards.length - 1];
+                    selectionState.selectCard('foundation', this.foundationIndex, topCard.id);
+                    console.log(`Selected foundation card: ${topCard.id}`);
+                }
+            }
+        });
     }
 }
 

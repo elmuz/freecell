@@ -17,25 +17,25 @@ class GameBoard extends HTMLElement {
             <style>
                 :host {
                     display: block;
-                    padding: 20px;
+                    padding: 36px;
                 }
                 .board {
-                    max-width: 1200px;
+                    max-width: 2080px;
                     margin: 0 auto;
                 }
                 .top-row {
                     display: flex;
                     justify-content: space-between;
-                    margin-bottom: 40px;
-                    gap: 20px;
+                    margin-bottom: 72px;
+                    gap: 36px;
                 }
                 .free-cells, .foundations {
                     display: flex;
-                    gap: 16px;
+                    gap: 30px;
                 }
                 .tableau {
                     display: flex;
-                    gap: 16px;
+                    gap: 30px;
                     justify-content: center;
                 }
             </style>

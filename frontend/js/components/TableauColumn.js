@@ -1,6 +1,6 @@
 /**
  * Custom Element: <tableau-column>
- * Renders a tableau column with stacked cards (30px offset per card)
+ * Renders a tableau column with stacked cards (38px offset per card)
  */
 import gameState from '../state/gameState.js';
 
@@ -28,14 +28,14 @@ class TableauColumn extends HTMLElement {
 
     render() {
         const cards = gameState.tableau[this.columnIndex] || [];
-        const cardOffset = 30;
+        const cardOffset = 56;
 
         this.shadowRoot.innerHTML = `
             <style>
                 :host {
                     display: block;
-                    width: 80px;
-                    min-height: 200px;
+                    width: 150px;
+                    min-height: 370px;
                     border: 2px dashed #666;
                     border-radius: 8px;
                     padding: 0;
@@ -46,7 +46,7 @@ class TableauColumn extends HTMLElement {
                 .cards-container {
                     position: relative;
                     width: 100%;
-                    min-height: 120px;
+                    min-height: 210px;
                 }
                 game-card {
                     position: absolute;

@@ -29,4 +29,4 @@ repos:
         types: [python]
         exclude: ^\.venv/
         # ty is still in early development, allow failures
-        always_run: false
+        always_run: true

@@ -1,9 +1,16 @@
 import random
-from typing import List, Optional
+from typing import List, Optional, Tuple
 
 from fastapi import FastAPI, HTTPException
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
+
+# ---------------------------------------------------------------------------
+# Move descriptor: (source_type, source_idx, target_type, target_idx)
+# Used by the DFS horizon search to represent legal moves without coupling
+# to the full move_card signature.
+# ---------------------------------------------------------------------------
+MoveKey = Tuple[str, int, str, int]
 
 app = FastAPI(title="FreeCell Web App")
 
@@ -36,25 +43,117 @@ class GameState:
     def __init__(self):
         self.free_cells: List[Optional[Card]] = [None, None, None, None]
         self.foundations: List[List[Card]] = [[], [], [], []]
-        self.tableau: List[List[Card]] = [
-            [],
-            [],
-            [],  # 3 columns
-            [],
-            [],
-            [],
-            [],
-            [],  # 5 columns (total 8)
-        ]
+        self.tableau: List[List[Card]] = [[], [], [], [], [], [], [], []]
         self.suit_to_foundation: dict = {}
+        self.active_selection: set = set()
+        # Undo/redo history: each entry is a full state snapshot
+        self._history: list = []
+        self._redo_stack: list = []
+
+    def _snapshot(self) -> dict:
+        """Return a deep copy of the current state for undo history."""
+        return {
+            "free_cells": [c for c in self.free_cells],
+            "foundations": [list(col) for col in self.foundations],
+            "tableau": [list(col) for col in self.tableau],
+            "suit_to_foundation": dict(self.suit_to_foundation),
+            "active_selection": set(self.active_selection),
+        }
+
+    def _restore(self, snapshot: dict):
+        """Restore state from a snapshot."""
+        self.free_cells = snapshot["free_cells"]
+        self.foundations = snapshot["foundations"]
+        self.tableau = snapshot["tableau"]
+        self.suit_to_foundation = snapshot["suit_to_foundation"]
+        self.active_selection = snapshot["active_selection"]
+
+    def can_undo(self) -> bool:
+        return len(self._history) > 0
+
+    def can_redo(self) -> bool:
+        return len(self._redo_stack) > 0
+
+    def undo(self) -> bool:
+        """Undo the last move. Returns True if successful."""
+        if not self._history:
+            return False
+        # Save current state to redo stack
+        self._redo_stack.append(self._snapshot())
+        # Restore previous state
+        snapshot = self._history.pop()
+        self._restore(snapshot)
+        return True
+
+    def redo(self) -> bool:
+        """Redo the last undone move. Returns True if successful."""
+        if not self._redo_stack:
+            return False
+        # Save current state to history
+        self._history.append(self._snapshot())
+        # Restore redo state
+        snapshot = self._redo_stack.pop()
+        self._restore(snapshot)
+        return True
+
+    def reset(self) -> bool:
+        """Reset to the initial dealt state by undoing all moves."""
+        if not self._history:
+            return False
+        # Restore the very first snapshot (initial deal)
+        initial = self._history[0]
+        self._restore(initial)
+        # Clear history and redo stack
+        self._history.clear()
+        self._redo_stack.clear()
+        return True
+
+    def select_card(self, card_id: str) -> bool:
+        """Select a single card by ID (exclusive mode)"""
+        self.active_selection.clear()
+        self.active_selection.add(card_id)
+        return True
+
+    def clear_selection(self):
+        """Clear all selections"""
+        self.active_selection.clear()
+
+    def select_stack(self, column: int, start_index: int) -> bool:
+        """
+        Select stack from start_index to top of column.
+
+        Args:
+            column: The column index in tableau
+            start_index: Index of card to start selection from (from bottom, index 0 is bottom)
+
+        Returns:
+            True if selection made, False otherwise
+        """
+        if start_index < 0 or start_index >= len(self.tableau[column]):
+            return False
+        if column < 0 or column >= len(self.tableau):
+            return False
+
+        self.active_selection.clear()
+        col = self.tableau[column]
+        for i in range(start_index, len(col)):
+            self.active_selection.add(col[i].id)
+
+        return True
+
+    def clear_selection_on_move(self, card_ids_to_remove: list):
+        """Remove specific card IDs from selection (called after valid move)"""
+        for card_id in card_ids_to_remove:
+            self.active_selection.discard(card_id)
 
     def deal(self):
         """Deal a new game: shuffle deck, distribute to 8 tableau columns."""
-        # Clear existing state
         self.tableau = [[] for _ in range(8)]
         self.free_cells = [None, None, None, None]
         self.foundations = [[], [], [], []]
         self.suit_to_foundation = {}
+        self._history = []
+        self._redo_stack = []
 
         deck = []
         for suit in Card.SUITS:
@@ -62,17 +161,19 @@ class GameState:
                 deck.append(Card(suit, rank))
         random.shuffle(deck)
 
-        # Distribute: first 4 columns get 7 cards, last 4 get 6 cards (standard FreeCell)
         col = 0
         for card in deck:
             self.tableau[col].append(card)
             col = (col + 1) % 8
 
-        # Reset foundations
         self.foundations = [[], [], [], []]
         self.suit_to_foundation = {}
         for i, suit in enumerate(Card.SUITS):
             self.suit_to_foundation[suit] = i
+
+    def is_selected(self, card_id: str) -> bool:
+        """Check if a card by ID is currently selected"""
+        return card_id in self.active_selection
 
     def get_state(self):
         """Return serializable game state."""
@@ -80,6 +181,10 @@ class GameState:
             "freeCells": [c.to_dict() if c else None for c in self.free_cells],
             "foundations": [[c.to_dict() for c in col] for col in self.foundations],
             "tableau": [[c.to_dict() for c in col] for col in self.tableau],
+            "activeSelection": list(self.active_selection),
+            "canUndo": self.can_undo(),
+            "canRedo": self.can_redo(),
+            "win": self.is_win(),
         }
 
     def move_card(
@@ -104,7 +209,6 @@ class GameState:
         9. Cannot move from empty source or to invalid target
         STACK MOVE RULE: Max cards movable = (free_cells + 1) * 2^(empty_columns)
         """
-        # Debug
         print(
             f"DEBUG move_card: source_type={source_type}, source_idx={source_idx}, "
             f"target_type={target_type}, target_idx={target_idx}, num_cards={num_cards}"
@@ -152,9 +256,7 @@ class GameState:
             if num_cards > len(col):
                 print(f"DEBUG: num_cards > len(col): num_cards={num_cards}, len(col)={len(col)}")
                 return False
-            source_cards = col[-num_cards:]  # Bottom to top of stack being moved
-            # For validation: use bottom of stack (first to touch target) if stack move
-            # For single card: source_cards[0] == source_cards[-1], so this works for both
+            source_cards = col[-num_cards:]
             source_card = source_cards[0] if num_cards > 1 else source_cards[-1]
             print(
                 f"DEBUG: tableau source OK: source_cards={[c.id for c in source_cards]}, "
@@ -162,24 +264,33 @@ class GameState:
             )
 
         elif source_type == "foundation":
-            if source_idx < 0 or source_idx >= 4 or not self.foundations[source_idx]:
-                print(f"DEBUG: foundation source validation failed: idx={source_idx}")
-                return False
-            source_card = self.foundations[source_idx][-1]
-            source_cards = [source_card]
-            print(f"DEBUG: foundation source OK: card={source_card.id if source_card else None}")
+            # Rule: Cards cannot be pulled back from foundations.
+            # This is a core FreeCell rule -- once a card is placed on a
+            # foundation, it must stay there.
+            print("DEBUG: foundation source rejected: cards cannot leave foundations")
+            return False
 
         else:
             print(f"DEBUG: invalid source_type={source_type}")
             return False
 
-        # Ensure source_card is valid (should be guaranteed by source validation above)
         if source_card is None:
             print("DEBUG: source_card is None after source validation")
             return False
         if not source_cards:
             print("DEBUG: source_cards is empty after source validation")
             return False
+
+        # Validate target and execute move.
+        # We save the snapshot just before the first successful mutation.
+        _snapshot_saved = False
+
+        def _save_snapshot():
+            nonlocal _snapshot_saved
+            if not _snapshot_saved:
+                self._history.append(self._snapshot())
+                self._redo_stack.clear()
+                _snapshot_saved = True
 
         # Validate target and execute move
         if target_type == "freecell":
@@ -192,6 +303,7 @@ class GameState:
                 print(f"DEBUG: freecell target: num_cards != 1: num_cards={num_cards}")
                 return False  # Can only move one card to free cell
             print(f"DEBUG: freecell target OK, moving card {source_card.id}")
+            _save_snapshot()
             self.free_cells[target_idx] = source_card
             if source_type == "tableau":
                 self.tableau[source_idx] = self.tableau[source_idx][:-1]
@@ -210,16 +322,14 @@ class GameState:
             print(f"DEBUG: tableau target: target_top={target_top.id if target_top else None}")
 
             if not target_top:
-                # Empty column: any card/stack can be placed (no color/rank check)
                 print("DEBUG: tableau target is empty, skip color/rank check")
                 pass
             else:
-                # Check color and rank
                 if source_card and source_card.color == target_top.color:
                     print(
                         f"DEBUG: color check failed: source={source_card.color if source_card else None}, target={target_top.color if target_top else None}"
                     )
-                    return False  # Must be opposite color
+                    return False
                 if source_card and not is_one_less(source_card.rank, target_top.rank):
                     print(
                         f"DEBUG: rank check failed: source_rank={source_card.rank if source_card else None}, target_rank={target_top.rank if target_top else None}"
@@ -227,44 +337,35 @@ class GameState:
                     print(
                         f"DEBUG: is_one_less({source_card.rank if source_card else None}, {target_top.rank if target_top else None}) = {is_one_less(source_card.rank, target_top.rank) if source_card and target_top else 'N/A'}"
                     )
-                    return False  # Must be exactly one rank lower
+                    return False
 
-            # STACK MOVE VALIDATION: FreeCell rule for stack moves
+            # STACK MOVE VALIDATION
             if num_cards > 1:
-                # Check that the entire stack is a valid alternating color, descending rank sequence
                 for i in range(len(source_cards) - 1):
                     current_card = source_cards[i]
                     next_card = source_cards[i + 1]
-                    # Ensure both cards are valid (should be guaranteed by source validation)
                     if current_card is None or next_card is None:
                         print("DEBUG: stack consistency failed: found None in source_cards")
                         return False
-                    # Check color alternation
                     if current_card.color == next_card.color:
                         print(
                             f"DEBUG: stack consistency failed: same color between {current_card.id} and {next_card.id}"
                         )
                         return False
-                    # Check rank descending (next_card rank should be one less than current_card rank)
                     if not is_one_less(next_card.rank, current_card.rank):
                         print(
                             f"DEBUG: stack consistency failed: rank mismatch between {next_card.id} (rank {next_card.rank}) and {current_card.id} (rank {current_card.rank})"
                         )
                         return False
 
-                # Count available free cells
                 free_cell_count = sum(1 for c in self.free_cells if c is None)
-                # Count empty tableau columns (excluding source and target)
                 empty_col_count = sum(
                     1 for i, col in enumerate(self.tableau) if i != source_idx and i != target_idx and not col
                 )
-
-                # FreeCell rule: max cards you can move = (free_cells + 1) * 2^(empty_columns)
                 max_cards = (free_cell_count + 1) * (2**empty_col_count)
                 print(
                     f"DEBUG: stack move validation: num_cards={num_cards}, free_cell_count={free_cell_count}, empty_col_count={empty_col_count}, max_cards={max_cards}"
                 )
-
                 if num_cards > max_cards:
                     print(f"DEBUG: stack move failed: num_cards={num_cards} > max_cards={max_cards}")
                     return False
@@ -272,7 +373,7 @@ class GameState:
             print(
                 f"DEBUG: all checks passed, moving {num_cards} card(s) from {source_type} {source_idx} to tableau {target_idx}"
             )
-            # Move cards
+            _save_snapshot()
             if source_type == "tableau":
                 self.tableau[source_idx] = self.tableau[source_idx][:-num_cards]
             elif source_type == "freecell":
@@ -280,7 +381,6 @@ class GameState:
             elif source_type == "foundation":
                 self.foundations[source_idx].pop()
 
-            # Ensure all cards in source_cards are valid before extending
             cards_to_move = [c for c in source_cards if c is not None]
             self.tableau[target_idx].extend(cards_to_move)
             return True
@@ -292,23 +392,20 @@ class GameState:
             target_top = top_card(f_col)
 
             if num_cards != 1:
-                return False  # Only single cards to foundation
+                return False
 
-            # Must match foundation suit
             expected_suit_idx = target_idx
             if source_card.suit != Card.SUITS[expected_suit_idx]:
                 return False
 
             if not f_col:
-                # Foundation empty: only Ace can be placed
                 if source_card.rank != "A":
                     return False
             else:
-                # Must be next rank (source is one more than top of foundation)
                 if not is_one_more(source_card.rank, f_col[-1].rank):
                     return False
 
-            # Move card
+            _save_snapshot()
             if source_type == "tableau":
                 self.tableau[source_idx].pop()
             elif source_type == "freecell":
@@ -320,6 +417,764 @@ class GameState:
             return True
 
         return False
+
+    def _get_foundation_top_ranks(self) -> dict:
+        """Return a dict mapping suit -> current top rank index (0-12), or -1 if empty."""
+        result = {}
+        for suit_idx, suit in enumerate(Card.SUITS):
+            f = self.foundations[suit_idx]
+            if not f:
+                result[suit] = -1
+            else:
+                result[suit] = Card.RANKS.index(f[-1].rank)
+        return result
+
+    def _get_available_cards(self):
+        """Return list of (card, source_type, source_idx) for all playable cards.
+        Playable = top of a tableau column, or in a free cell.
+        Also returns a dict tracking the top card index per tableau column."""
+        available = []
+        for cell_idx, card in enumerate(self.free_cells):
+            if card is not None:
+                available.append((card, "freecell", cell_idx))
+        for col_idx, col in enumerate(self.tableau):
+            if col:
+                available.append((col[-1], "tableau", col_idx))
+        return available
+
+    def can_dummy_resolve(self) -> bool:
+        """
+        Determine if the remaining game can be solved without any real decisions.
+
+        Algorithm:
+        1. Look at all tableau top-cards and free cell cards.
+        2. If any of them is the next card needed for its foundation, virtually move it.
+        3. Moving a card from tableau exposes the card below it (which becomes available).
+        4. Repeat until either all cards are on foundations (return True),
+           or no card is currently movable to a foundation (return False).
+        """
+        # We need to simulate. Make working copies so we don't modify actual state.
+        # Track tableau columns as lists (we only care about the top card).
+        tableau_tops = []
+        for col in self.tableau:
+            # Store the mutable index of the current top card (last element).
+            # We'll use an int index into the actual column list.
+            if not col:
+                tableau_tops.append(-1)  # empty, no card available
+            else:
+                tableau_tops.append(len(col) - 1)  # index of top card
+
+        free_cells = list(self.free_cells)  # copy
+
+        # Foundation top rank index per suit: -1 = empty (needs Ace)
+        foundation_ranks = {}
+        for suit_idx, suit in enumerate(Card.SUITS):
+            f = self.foundations[suit_idx]
+            foundation_ranks[suit] = Card.RANKS.index(f[-1].rank) if f else -1
+
+        # Count total cards not on foundations
+        total_on_foundations = sum(len(f) for f in self.foundations)
+        total_cards = 52
+        max_iterations = total_cards - total_on_foundations
+
+        for _ in range(max_iterations):
+            # Collect all currently available cards
+            moved = False
+
+            for cell_idx, card in enumerate(free_cells):
+                if card is None:
+                    continue
+                suit = card.suit
+                rank_idx = Card.RANKS.index(card.rank)
+                next_needed = foundation_ranks[suit] + 1
+                if rank_idx == next_needed:
+                    # Move to foundation
+                    foundation_ranks[suit] = rank_idx
+                    free_cells[cell_idx] = None
+                    moved = True
+                    break
+
+            if moved:
+                continue
+
+            for col_idx in range(8):
+                top_idx = tableau_tops[col_idx]
+                if top_idx < 0:
+                    continue  # empty column
+                card = self.tableau[col_idx][top_idx]
+                suit = card.suit
+                rank_idx = Card.RANKS.index(card.rank)
+                next_needed = foundation_ranks[suit] + 1
+                if rank_idx == next_needed:
+                    # Move to foundation
+                    foundation_ranks[suit] = rank_idx
+                    tableau_tops[col_idx] = top_idx - 1  # expose next card below
+                    moved = True
+                    break
+
+            if not moved:
+                # No card can be moved to any foundation. Stuck.
+                return False
+
+        # All cards placed on foundations
+        return True
+
+    def dummy_resolve(self) -> list:
+        """
+        Perform the dummy resolution: move all cards to foundations.
+        Returns a list of move dicts representing each move made.
+        Each move dict has: source_type, source_idx, target_type, target_idx
+        """
+        moves = []
+
+        while True:
+            moved = False
+
+            # Check free cells
+            for cell_idx, card in enumerate(self.free_cells):
+                if card is None:
+                    continue
+                foundation_idx = self.suit_to_foundation[card.suit]
+                f = self.foundations[foundation_idx]
+                next_rank_idx = len(f)  # 0 for Ace, 1 for 2, etc.
+                if Card.RANKS.index(card.rank) == next_rank_idx:
+                    # Execute the actual move (with history snapshot)
+                    self.move_card("freecell", cell_idx, "foundation", foundation_idx)
+                    moves.append(
+                        {
+                            "source_type": "freecell",
+                            "source_idx": cell_idx,
+                            "target_type": "foundation",
+                            "target_idx": foundation_idx,
+                        }
+                    )
+                    moved = True
+                    break
+
+            if moved:
+                continue
+
+            # Check tableau top cards
+            for col_idx, col in enumerate(self.tableau):
+                if not col:
+                    continue
+                card = col[-1]
+                foundation_idx = self.suit_to_foundation[card.suit]
+                f = self.foundations[foundation_idx]
+                next_rank_idx = len(f)
+                if Card.RANKS.index(card.rank) == next_rank_idx:
+                    self.move_card("tableau", col_idx, "foundation", foundation_idx)
+                    moves.append(
+                        {
+                            "source_type": "tableau",
+                            "source_idx": col_idx,
+                            "target_type": "foundation",
+                            "target_idx": foundation_idx,
+                        }
+                    )
+                    moved = True
+                    break
+
+            if not moved:
+                break
+
+        return moves
+
+    def _opposite_colors(self, color: str) -> list:
+        """Return the two suits of the opposite color."""
+        if color == "red":
+            return ["clubs", "spades"]
+        else:
+            return ["hearts", "diamonds"]
+
+    def partial_resolve(self) -> list:
+        """
+        Partial auto-solve: move cards to foundations when it's safe to do so.
+
+        A card can be safely moved to its foundation when:
+        1. Normal foundation rule: it's the next rank for its suit
+        2. Safety rule: both opposite-color cards of the previous rank
+           are already on their foundations
+
+        This is a "do until" loop — each move can expose new cards
+        that now satisfy the conditions.
+
+        Returns a list of move dicts: {source_type, source_idx, target_type, target_idx}
+        """
+        moves = []
+
+        while True:
+            moved = False
+            foundation_ranks = self._get_foundation_top_ranks()
+
+            # Check free cells
+            for cell_idx, card in enumerate(self.free_cells):
+                if card is None:
+                    continue
+                if self._is_safe_to_found(card, foundation_ranks):
+                    foundation_idx = self.suit_to_foundation[card.suit]
+                    self.move_card("freecell", cell_idx, "foundation", foundation_idx)
+                    moves.append(
+                        {
+                            "source_type": "freecell",
+                            "source_idx": cell_idx,
+                            "target_type": "foundation",
+                            "target_idx": foundation_idx,
+                        }
+                    )
+                    moved = True
+                    break
+
+            if moved:
+                continue
+
+            # Check tableau top cards
+            for col_idx, col in enumerate(self.tableau):
+                if not col:
+                    continue
+                card = col[-1]
+                if self._is_safe_to_found(card, foundation_ranks):
+                    foundation_idx = self.suit_to_foundation[card.suit]
+                    self.move_card("tableau", col_idx, "foundation", foundation_idx)
+                    moves.append(
+                        {
+                            "source_type": "tableau",
+                            "source_idx": col_idx,
+                            "target_type": "foundation",
+                            "target_idx": foundation_idx,
+                        }
+                    )
+                    moved = True
+                    break
+
+            if not moved:
+                break
+
+        return moves
+
+    def _is_safe_to_found(self, card: Card, foundation_ranks: dict) -> bool:
+        """Check if a card can be safely moved to its foundation.
+
+        Conditions:
+        1. The card must be the next rank needed for its suit
+        2. Both opposite-color cards of the previous rank must already
+           be on their foundations
+        """
+        suit = card.suit
+        rank_idx = Card.RANKS.index(card.rank)
+
+        # Condition 1: Normal foundation rule
+        # The foundation for this suit must be at rank_idx - 1
+        if foundation_ranks[suit] != rank_idx - 1:
+            return False
+
+        # Condition 2: Safety rule
+        # Both opposite-color cards of the previous rank must be on foundations
+        # (Aces with rank_idx 0 have no previous rank, so they're always safe)
+        if rank_idx == 0:
+            return True
+
+        prev_rank_idx = rank_idx - 1
+        opposite_suits = self._opposite_colors(card.color)
+        for opp_suit in opposite_suits:
+            if foundation_ranks[opp_suit] < prev_rank_idx:
+                return False
+
+        return True
+
+    def can_partial_resolve(self) -> bool:
+        """Check if at least one card can be safely moved to a foundation."""
+        if self.is_win():
+            return False
+        foundation_ranks = self._get_foundation_top_ranks()
+
+        # Check free cells
+        for cell_idx, card in enumerate(self.free_cells):
+            if card is not None and self._is_safe_to_found(card, foundation_ranks):
+                return True
+
+        # Check tableau top cards
+        for col in self.tableau:
+            if col and self._is_safe_to_found(col[-1], foundation_ranks):
+                return True
+
+        return False
+
+    def solvability_status(self) -> dict:
+        """
+        Analyze the current position and return a solvability assessment.
+
+        Returns a dict with:
+        - deadlocked: bool — no legal moves at all
+        - noLegalMoves: bool — no card can move anywhere
+        - hasBuriedCards: bool — same-suit blocking detected
+        - buriedCards: list — specific cards that are buried
+        - freeCellsAvailable: int — number of empty free cells
+        - emptyColumns: int — number of empty tableau columns
+        - blockedCount: int — cards that can't move to foundation or tableau
+        - message: str — human-readable assessment
+        - solvable: str — 'yes' / 'no' / 'unknown'
+        """
+        if self.is_win():
+            return {
+                "deadlocked": False,
+                "noLegalMoves": False,
+                "hasBuriedCards": False,
+                "buriedCards": [],
+                "freeCellsAvailable": 0,
+                "emptyColumns": 0,
+                "blockedCount": 0,
+                "message": "Game is won!",
+                "solvable": "yes",
+            }
+
+        # Count available resources
+        free_cells_available = sum(1 for c in self.free_cells if c is None)
+        empty_cols = sum(1 for col in self.tableau if not col)
+
+        # Check if any legal move exists
+        has_legal_move = self._has_any_legal_move()
+
+        # Check for buried same-suit cards
+        buried_cards = self._find_buried_cards()
+
+        # Count blocked cards (can't go to foundation, can't go to another tableau col)
+        blocked_count = self._count_blocked_cards()
+
+        # Determine status
+        if not has_legal_move:
+            return {
+                "deadlocked": True,
+                "noLegalMoves": True,
+                "hasBuriedCards": len(buried_cards) > 0,
+                "buriedCards": buried_cards,
+                "freeCellsAvailable": free_cells_available,
+                "emptyColumns": empty_cols,
+                "blockedCount": blocked_count,
+                "message": "No legal moves available — game is deadlocked",
+                "solvable": "no",
+            }
+
+        if buried_cards:
+            return {
+                "deadlocked": False,
+                "noLegalMoves": False,
+                "hasBuriedCards": True,
+                "buriedCards": buried_cards,
+                "freeCellsAvailable": free_cells_available,
+                "emptyColumns": empty_cols,
+                "blockedCount": blocked_count,
+                "message": "Same-suit cards blocking each other — may be unsolvable",
+                "solvable": "likely_no",
+            }
+
+        # If partial resolve can make progress, position is likely fine
+        if self.can_partial_resolve():
+            return {
+                "deadlocked": False,
+                "noLegalMoves": False,
+                "hasBuriedCards": False,
+                "buriedCards": [],
+                "freeCellsAvailable": free_cells_available,
+                "emptyColumns": empty_cols,
+                "blockedCount": blocked_count,
+                "message": "Safe moves available — game is likely solvable",
+                "solvable": "likely_yes",
+            }
+
+        # Fallback: run the DFS horizon search to see if a sequence of
+        # legal moves exists.  This catches positions where cards can
+        # be rearranged (e.g. free cell shuffling, tableau re-ordering)
+        # to eventually make progress, even if no single card can be
+        # safely moved to a foundation right now.
+        path = self.has_solvability_path(max_depth=4, max_nodes=5000)
+        if path["hasPath"]:
+            return {
+                "deadlocked": False,
+                "noLegalMoves": False,
+                "hasBuriedCards": False,
+                "buriedCards": [],
+                "freeCellsAvailable": free_cells_available,
+                "emptyColumns": empty_cols,
+                "blockedCount": blocked_count,
+                "message": "Game appears still playable (found sequence of moves)",
+                "solvable": "likely_yes",
+                "pathSearch": path,
+            }
+
+        return {
+            "deadlocked": False,
+            "noLegalMoves": False,
+            "hasBuriedCards": len(buried_cards) > 0,
+            "buriedCards": buried_cards,
+            "freeCellsAvailable": free_cells_available,
+            "emptyColumns": empty_cols,
+            "blockedCount": blocked_count,
+            "message": "No move sequence found — game may be stuck",
+            "solvable": "likely_no",
+            "pathSearch": path,
+        }
+
+    def _has_any_legal_move(self) -> bool:
+        """Check if any card can make any legal move (to foundation, tableau, or free cell).
+
+        This is a cheap O(n) check that catches immediate deadlocks.
+        """
+        # Foundation top cards for quick lookup
+        found_tops = self._get_foundation_top_ranks()
+
+        # Check free cell cards
+        freecell_cards = [c for c in self.free_cells if c is not None]
+
+        # Check tableau top cards
+        tableau_tops = []
+        for col in self.tableau:
+            if col:
+                tableau_tops.append(col[-1])
+
+        all_available = freecell_cards + tableau_tops
+        if not all_available:
+            return False  # No cards available at all
+
+        # Check if any available card can go to any foundation
+        for card in all_available:
+            found_idx = self.suit_to_foundation[card.suit]
+            if self._can_go_to_foundation(card, found_idx, found_tops):
+                return True
+
+        # Check if any available card can go to any tableau column
+        for card in all_available:
+            for col_idx, col in enumerate(self.tableau):
+                if self._can_go_to_tableau(card, col):
+                    return True
+
+        # Check if any tableau card can go to a free cell
+        free_cell_slots = [i for i, c in enumerate(self.free_cells) if c is None]
+        if free_cell_slots and tableau_tops:
+            return True  # Any tableau top card can go to a free cell
+
+        return False
+
+    def _can_go_to_foundation(self, card: Card, found_idx: int, found_tops: dict) -> bool:
+        """Check if a card can legally move to its foundation."""
+        f = self.foundations[found_idx]
+        rank_idx = Card.RANKS.index(card.rank)
+        if not f:
+            return card.rank == "A"
+        return rank_idx == Card.RANKS.index(f[-1].rank) + 1
+
+    def _can_go_to_tableau(self, card: Card, target_col: list) -> bool:
+        """Check if a card can legally move to a tableau column."""
+        if not target_col:
+            return True  # Any card can go to an empty column
+        top = target_col[-1]
+        if card.color == top.color:
+            return False
+        rank_idx = Card.RANKS.index(card.rank)
+        top_idx = Card.RANKS.index(top.rank)
+        return rank_idx == top_idx - 1
+
+    def _find_buried_cards(self) -> list:
+        """Find cards that are buried by same-suit higher cards in tableau columns.
+
+        A burial is flagged only when progress has been made on all four
+        foundations — this avoids false positives from the normal initial state
+        where many cards are temporarily immobile.
+        """
+        # Don't bother checking until all foundations have at least an ace.
+        # Before that point, cards being "buried" is normal and expected.
+        if any(len(f) == 0 for f in self.foundations):
+            return []
+
+        buried = []
+        for col in self.tableau:
+            if len(col) < 2:
+                continue
+            for i in range(1, len(col)):
+                card = col[i]  # potentially burying card
+                found_idx = self.suit_to_foundation[card.suit]
+                can_go_found = self._can_go_to_foundation(card, found_idx, self._get_foundation_top_ranks())
+                can_go_tableau = any(
+                    self._can_go_to_tableau(card, other_col)
+                    for j, other_col in enumerate(self.tableau)
+                    if j != self.tableau.index(col)
+                )
+                if can_go_found or can_go_tableau:
+                    continue
+                for j in range(i):
+                    below = col[j]
+                    if below.suit == card.suit:
+                        card_rank_idx = Card.RANKS.index(card.rank)
+                        below_rank_idx = Card.RANKS.index(below.rank)
+                        if below_rank_idx < card_rank_idx:
+                            if below.id not in buried:
+                                buried.append(below.id)
+        return buried
+
+    def _count_blocked_cards(self) -> int:
+        """Count cards that can't move to foundation AND can't move to any tableau column."""
+        count = 0
+        all_available = []
+
+        # Free cell cards
+        for c in self.free_cells:
+            if c is not None:
+                all_available.append(c)
+
+        # Tableau top cards
+        for col in self.tableau:
+            if col:
+                all_available.append(col[-1])
+
+        for card in all_available:
+            found_idx = self.suit_to_foundation[card.suit]
+            can_go_foundation = self._can_go_to_foundation(card, found_idx, self._get_foundation_top_ranks())
+            if can_go_foundation:
+                continue
+            can_go_tableau = False
+            for col in self.tableau:
+                if self._can_go_to_tableau(card, col):
+                    can_go_tableau = True
+                    break
+            if not can_go_tableau:
+                count += 1
+        return count
+
+    # ------------------------------------------------------------------
+    # DFS Horizon Search
+    #
+    # Determines whether the current position is "still playable" by
+    # searching for a sequence of N legal single-card moves (default 4).
+    # The search is:
+    #   - Depth-first with backtracking (undo at each step).
+    #   - Bounded by a node budget to keep latency predictable.
+    #   - Pruned with a visited-state table to avoid loops.
+    #   - Pruned by skipping "reverse" moves that immediately undo
+    #     the previous move (e.g. freecell 0 -> tableau 2 followed
+    #     by tableau 2 -> freecell 0).
+    #
+    # The search runs on a deep clone of the real game state so the
+    # player's undo history is never touched.  This is safe to call
+    # at any time, including while the user is actively playing.
+    #
+    # Future improvements that slot in naturally here:
+    #   - Memoization table keyed by (state_fingerprint, remaining_depth)
+    #     so identical states are never re-explored across calls.
+    #   - Move ordering (foundation moves first, then free-cell dumps,
+    #     then tableau-to-tableau) to find success paths faster.
+    #   - Incremental state hashing via Zobrist-like technique if the
+    #     node count ever needs to grow significantly.
+    # ------------------------------------------------------------------
+
+    def _clone(self) -> "GameState":
+        """Return a deep copy of this GameState.
+
+        The clone has its own independent tableau, foundations,
+        free cells, selection, and undo/redo history.  The undo
+        history is empty in the clone because we only need it for
+        DFS backtracking (move_card pushes, undo pops).
+        """
+        g = GameState()
+        snap = self._snapshot()
+        g._restore(snap)
+        # Start with clean undo/redo so the search doesn't inherit
+        # any history from the real game.
+        g._history = []
+        g._redo_stack = []
+        return g
+
+    def _state_key(self):
+        """Return a hashable fingerprint of the current board layout.
+
+        Used by the DFS visited set to avoid re-exploring the same
+        position at the same search depth.  Includes free cells,
+        foundations, and tableau columns — everything that matters
+        for move legality.
+        """
+        fc = tuple(c.id if c else None for c in self.free_cells)
+        fnd = tuple(tuple(c.id for c in col) for col in self.foundations)
+        tab = tuple(tuple(c.id for c in col) for col in self.tableau)
+        return (fc, fnd, tab)
+
+    def _get_legal_moves(self) -> List[MoveKey]:
+        """Enumerate every legal single-card move in the current position.
+
+        This is a non-mutating scan — it only reads state and never
+        calls move_card.  Returns a list of MoveKey tuples
+        (src_type, src_idx, tgt_type, tgt_idx).
+
+        NOTE: Stack moves (multi-card tableau-to-tableau) are NOT
+        included.  The horizon search is a heuristic for whether the
+        position is still playable, and single-card moves dominate
+        the branching factor in practice.  Stack moves can be added
+        later without changing the algorithm.
+        """
+        moves: List[MoveKey] = []
+        ft = self._get_foundation_top_ranks()
+
+        # From each tableau column top card
+        for si, col in enumerate(self.tableau):
+            if not col:
+                continue
+            card = col[-1]
+            # To foundation
+            fi = self.suit_to_foundation[card.suit]
+            if self._can_go_to_foundation(card, fi, ft):
+                moves.append(("tableau", si, "foundation", fi))
+            # To empty free cell
+            for ci, fc in enumerate(self.free_cells):
+                if fc is None:
+                    moves.append(("tableau", si, "freecell", ci))
+            # To another tableau column (opposite color, one rank lower)
+            for ti, tc in enumerate(self.tableau):
+                if ti != si and self._can_go_to_tableau(card, tc):
+                    moves.append(("tableau", si, "tableau", ti))
+
+        # From each free cell
+        for ci, card in enumerate(self.free_cells):
+            if card is None:
+                continue
+            # To foundation
+            fi = self.suit_to_foundation[card.suit]
+            if self._can_go_to_foundation(card, fi, ft):
+                moves.append(("freecell", ci, "foundation", fi))
+            # To tableau
+            for ti, tc in enumerate(self.tableau):
+                if self._can_go_to_tableau(card, tc):
+                    moves.append(("freecell", ci, "tableau", ti))
+
+        return moves
+
+    @staticmethod
+    def _is_reverse_move(move_a: Optional[MoveKey], move_b: Optional[MoveKey]) -> bool:
+        """Return True if *move_b* is the exact reverse of *move_a*.
+
+        Example:  ('freecell', 0, 'tableau', 2)  and
+                  ('tableau', 2, 'freecell', 0)  are reverses.
+
+        This prevents the DFS from wasting time on pointless
+        back-and-forth sequences (parking a card in a free cell
+        and immediately pulling it back).
+        """
+        if move_a is None or move_b is None:
+            return False
+        return move_a[0] == move_b[2] and move_a[1] == move_b[3] and move_a[2] == move_b[0] and move_a[3] == move_b[1]
+
+    def _dfs_search(
+        self,
+        depth: int,
+        max_depth: int,
+        max_nodes: int,
+        visited: set,
+        last_move: Optional[MoveKey],
+        node_count: List[int],
+    ) -> bool:
+        """Recursive DFS horizon search.
+
+        Args:
+            depth: Current search depth (0 = root position).
+            max_depth: Target number of moves to look ahead.
+            max_nodes: Total node budget (stops search when exceeded).
+            visited: Set of (state_key, depth) tuples already explored.
+            last_move: The MoveKey taken to reach this depth (None at root).
+            node_count: Mutable counter [n] so the budget is shared across
+                        all recursive calls.
+
+        Returns:
+            True if a sequence of exactly *max_depth* legal moves exists
+            starting from the current position.
+        """
+        node_count[0] += 1
+        if node_count[0] > max_nodes:
+            return False  # Exhausted exploration budget
+
+        if depth >= max_depth:
+            return True  # Found a sequence of the required length
+
+        key = (self._state_key(), depth)
+        if key in visited:
+            return False  # Already explored this state at this depth
+        visited.add(key)
+
+        moves = self._get_legal_moves()
+        for move in moves:
+            # Prune: don't undo the previous move immediately
+            if self._is_reverse_move(last_move, move):
+                continue
+
+            if self.move_card(*move):
+                found = self._dfs_search(
+                    depth + 1,
+                    max_depth,
+                    max_nodes,
+                    visited,
+                    move,
+                    node_count,
+                )
+                self.undo()
+                if found:
+                    return True
+
+        return False
+
+    def has_solvability_path(
+        self,
+        max_depth: int = 4,
+        max_nodes: int = 5000,
+    ) -> dict:
+        """Check whether the current position has a sequence of legal
+        moves of length *max_depth*.
+
+        The search runs on a deep clone so the real game is never
+        modified.  Returns a dict with:
+
+          hasPath       — True if at least one sequence was found.
+          depth         — The *max_depth* that was searched.
+          nodesExplored — How many states were visited (useful for
+                          diagnostics and tuning).
+
+        A result of ``hasPath=False`` means the search could not find
+        *max_depth* consecutive legal moves within the node budget.
+        It is NOT a proof of unsolvability — just a strong heuristic
+        that the position may be stuck.
+
+        Conversely, ``hasPath=True`` means there exists at least one
+        way to make *max_depth* consecutive legal moves, which is a
+        strong indicator the position is still playable.
+        """
+        if self.is_win():
+            return {
+                "hasPath": True,
+                "depth": max_depth,
+                "nodesExplored": 0,
+            }
+
+        # Quick early exit: if there are zero legal moves, no path exists.
+        if not self._has_any_legal_move():
+            return {
+                "hasPath": False,
+                "depth": max_depth,
+                "nodesExplored": 0,
+            }
+
+        clone = self._clone()
+        visited: set = set()
+        node_count: List[int] = [0]
+
+        has_path = clone._dfs_search(
+            0,
+            max_depth,
+            max_nodes,
+            visited,
+            None,
+            node_count,
+        )
+
+        return {
+            "hasPath": has_path,
+            "depth": max_depth,
+            "nodesExplored": node_count[0],
+        }
 
     def is_win(self) -> bool:
         """Check if all foundations have 13 cards (complete)."""
@@ -353,7 +1208,6 @@ async def deal_game():
 @app.post("/api/move")
 async def make_move(req: MoveRequest):
     """Make a move. Returns new state if valid, error if invalid."""
-    # Only allow moves from/to valid types
     valid_types = {"freecell", "tableau", "foundation"}
     if req.source_type not in valid_types or req.target_type not in valid_types:
         raise HTTPException(400, "Invalid source/target type")
@@ -363,6 +1217,30 @@ async def make_move(req: MoveRequest):
     if not success:
         raise HTTPException(400, "Invalid move")
 
+    return game.get_state()
+
+
+@app.post("/api/undo")
+async def undo_move():
+    """Undo the last move. Returns new state if successful."""
+    if not game.undo():
+        raise HTTPException(400, "Nothing to undo")
+    return game.get_state()
+
+
+@app.post("/api/redo")
+async def redo_move():
+    """Redo the last undone move. Returns new state if successful."""
+    if not game.redo():
+        raise HTTPException(400, "Nothing to redo")
+    return game.get_state()
+
+
+@app.post("/api/reset")
+async def reset_game():
+    """Reset to the initial dealt state. Returns new state if successful."""
+    if not game.reset():
+        raise HTTPException(400, "Nothing to reset")
     return game.get_state()
 
 
@@ -376,6 +1254,73 @@ async def get_state():
 async def check_win():
     """Check if game is won."""
     return {"win": game.is_win()}
+
+
+@app.get("/api/can-auto-resolve")
+async def can_auto_resolve():
+    """Check if the remaining game can be solved without any decisions."""
+    if game.is_win():
+        return {"canAutoResolve": False, "reason": "already_won"}
+    return {"canAutoResolve": game.can_dummy_resolve()}
+
+
+@app.post("/api/auto-resolve")
+async def auto_resolve():
+    """Automatically move all cards to foundations if dummy resolution is possible.
+    Returns the new game state and the list of moves made."""
+    if game.is_win():
+        raise HTTPException(400, "Game already won")
+    if not game.can_dummy_resolve():
+        raise HTTPException(400, "Cannot auto-resolve: cards are blocked")
+    moves = game.dummy_resolve()
+    state = game.get_state()
+    state["autoResolveMoves"] = moves
+    return state
+
+
+@app.get("/api/can-partial-resolve")
+async def can_partial_resolve():
+    """Check if at least one card can be safely auto-moved to a foundation."""
+    return {"canPartialResolve": game.can_partial_resolve()}
+
+
+@app.post("/api/partial-resolve")
+async def partial_resolve():
+    """Perform a partial auto-solve: safely move cards to foundations.
+    Returns the new game state and the list of moves made."""
+    if game.is_win():
+        raise HTTPException(400, "Game already won")
+    moves = game.partial_resolve()
+    state = game.get_state()
+    state["partialResolveMoves"] = moves
+    state["partialResolveCount"] = len(moves)
+    return state
+
+
+@app.get("/api/solvability-status")
+async def solvability_status():
+    """Analyze the current position and return a solvability assessment."""
+    return game.solvability_status()
+
+
+class SolvabilityPathQuery(BaseModel):
+    depth: int = 4
+    max_nodes: int = 5000
+
+
+@app.get("/api/solvability-path")
+async def solvability_path(depth: int = 4, max_nodes: int = 5000):
+    """
+    Run the DFS horizon search and return whether a sequence of *depth*
+    legal moves exists from the current position.
+
+    Query parameters:
+      depth      — Number of moves to look ahead (default 4).
+      max_nodes  — Maximum game states to explore (default 5000).
+
+    Returns the same dict as GameState.has_solvability_path().
+    """
+    return game.has_solvability_path(max_depth=depth, max_nodes=max_nodes)
 
 
 # Serve static frontend files from root

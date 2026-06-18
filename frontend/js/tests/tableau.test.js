@@ -6,15 +6,15 @@ import path from 'path';
 const tableauJsPath = path.join(process.cwd(), 'frontend', 'js', 'components', 'TableauColumn.js');
 const tableauJsContent = fs.readFileSync(tableauJsPath, 'utf-8');
 
-test('TableauColumn calculates correct card offset (30px per card)', () => {
-    const cardOffset = 30;
+test('TableauColumn calculates correct card offset (56px per card)', () => {
+    const cardOffset = 56;
     const cardCount = 3;
     const topCardOffset = (cardCount - 1) * cardOffset;
-    assert.strictEqual(topCardOffset, 60);
+    assert.strictEqual(topCardOffset, 112);
 });
 
-test('TableauColumn renders cards with 30px offset', () => {
-    assert.ok(tableauJsContent.includes('const cardOffset = 30;'), 'Should use 30px offset');
+test('TableauColumn renders cards with 56px offset', () => {
+    assert.ok(tableauJsContent.includes('const cardOffset = 56;'), 'Should use 56px offset');
     assert.ok(tableauJsContent.includes('top: ${index * cardOffset}px'), 'Should set top offset for each card');
 });
 
@@ -23,12 +23,12 @@ test('TableauColumn uses absolute positioning for cards', () => {
     assert.ok(tableauJsContent.includes('left: 0;'), 'Cards should have left: 0');
 });
 
-test('TableauColumn width is 80px (matching card width)', () => {
-    assert.ok(tableauJsContent.includes('width: 80px;'), 'TableauColumn should be 80px wide');
+test('TableauColumn width is 150px (matching card width)', () => {
+    assert.ok(tableauJsContent.includes('width: 150px;'), 'TableauColumn should be 150px wide');
 });
 
-test('TableauColumn min-height is 200px', () => {
-    assert.ok(tableauJsContent.includes('min-height: 200px;'), 'TableauColumn should have min-height 200px');
+test('TableauColumn min-height is 370px', () => {
+    assert.ok(tableauJsContent.includes('min-height: 370px;'), 'TableauColumn should have min-height 370px');
 });
 
 test('TableauColumn has correct z-index for stacking order', () => {

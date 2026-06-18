@@ -4,12 +4,9 @@
  * Drop target for any card
  */
 import gameState from '../state/gameState.js';
+import selectionState from '../state/selectionState.js';
 
 class FreeCell extends HTMLElement {
-    static get observedAttributes() {
-        return ['cell-index'];
-    }
-
     constructor() {
         super();
         this.attachShadow({ mode: 'open' });
@@ -20,10 +17,7 @@ class FreeCell extends HTMLElement {
         gameState.addEventListener('state-changed', () => this.render());
         this.render();
         this.setupDrop();
-    }
-
-    attributeChangedCallback() {
-        this.render();
+        this.setupTapDetection();
     }
 
     render() {
@@ -32,13 +26,18 @@ class FreeCell extends HTMLElement {
             <style>
                 :host {
                     display: block;
-                    width: 80px;
-                    height: 120px;
+                    width: 150px;
+                    height: 210px;
                     border: 2px dashed #666;
                     border-radius: 8px;
                     padding: 0;
                     box-sizing: border-box;
                     background: rgba(255,255,255,0.1);
+                    touch-action: none;
+                }
+                :host(.selected) {
+                    border-color: #ffd700;
+                    border-style: solid;
                 }
                 .empty {
                     width: 100%;
@@ -57,22 +56,13 @@ class FreeCell extends HTMLElement {
                     rank="${card.rank}"
                     color="${card.color}"
                     face-up="${card.isFaceUp}"
+                    drag-source="freecell"
+                    drag-index="${this.cellIndex}"
                 ></game-card>
             ` : `
                 <div class="empty">F${this.cellIndex + 1}</div>
             `}
         `;
-
-        if (card) {
-            setTimeout(() => {
-                const cardEl = this.shadowRoot.querySelector('game-card');
-                if (cardEl) {
-                    cardEl.addEventListener('dragstart', (e) => {
-                        this.handleCardDragStart(e);
-                    });
-                }
-            }, 0);
-        }
     }
 
     setupDrop() {
@@ -91,7 +81,6 @@ class FreeCell extends HTMLElement {
             this.style.borderColor = '#666';
             const data = e.dataTransfer.getData('text/plain');
             if (!data) return;
-
             try {
                 const parsed = JSON.parse(data);
                 let sourceType, sourceIdx;
@@ -117,16 +106,25 @@ class FreeCell extends HTMLElement {
         });
     }
 
-    handleCardDragStart(e) {
-        const card = gameState.freeCells[this.cellIndex];
-        if (!card) return;
+    setupTapDetection() {
+        // Track mousedown position to distinguish tap from drag
+        this.addEventListener('mousedown', (e) => {
+            this._tapStartX = e.clientX;
+            this._tapStartY = e.clientY;
+        });
 
-        const dragData = {
-            source: 'freecell',
-            cellIndex: this.cellIndex
-        };
-        e.dataTransfer.setData('text/plain', JSON.stringify(dragData));
-        e.dataTransfer.effectAllowed = 'move';
+        // On click (after mouseup without significant movement), select the card
+        this.addEventListener('click', (e) => {
+            const dx = Math.abs(e.clientX - this._tapStartX);
+            const dy = Math.abs(e.clientY - this._tapStartY);
+            if (dx < 5 && dy < 5) {
+                const card = gameState.freeCells[this.cellIndex];
+                if (card) {
+                    selectionState.selectCard('freecell', this.cellIndex, card.id);
+                    console.log(`Selected free cell card: ${card.id}`);
+                }
+            }
+        });
     }
 }
 
