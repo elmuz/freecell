@@ -86,7 +86,13 @@ test('index.html has redo button', () => {
     assert.ok(indexHtmlContent.includes('id="redo-btn"'), 'Should have redo button');
 });
 
-// -- partial solve tests --
+test('index.html has hint button instead of solve', () => {
+    assert.ok(indexHtmlContent.includes('id="hint-btn"'), 'Should have hint button');
+    assert.ok(indexHtmlContent.includes('Hint'), 'Should display Hint text');
+    assert.ok(!indexHtmlContent.includes('id="solve-btn"'), 'Should NOT have solve button');
+});
+
+// -- partial solve tests (still used internally but not via button) --
 
 test('gameState.js has partialResolve() method', () => {
     assert.ok(gameStateJsContent.includes('async partialResolve()'), 'gameState should have partialResolve method');
@@ -96,12 +102,11 @@ test('gameState.js has canPartialResolve() method', () => {
     assert.ok(gameStateJsContent.includes('async canPartialResolve()'), 'gameState should have canPartialResolve method');
 });
 
-test('app.js solve button calls gameState.partialResolve', () => {
-    assert.ok(appJsContent.includes('gameState.partialResolve()'), 'Solve button should call partialResolve');
-});
+// -- Hint button tests --
 
-test('app.js solve button checks canPartialResolve for state updates', () => {
-    assert.ok(appJsContent.includes('gameState.canPartialResolve()'), 'Should check canPartialResolve');
+test('app.js hint button calls solvabilityStatus() instead of partialResolve', () => {
+    // Hint button should call solvabilityStatus, not partialResolve
+    assert.ok(appJsContent.includes('gameState.solvabilityStatus()'), 'Hint should call solvabilityStatus');
 });
 
 // -- solvability status tests --
@@ -114,16 +119,16 @@ test('gameState.js solvabilityStatus calls /api/solvability-status', () => {
     assert.ok(gameStateJsContent.includes("fetch('/api/solvability-status'"), 'Should call /api/solvability-status');
 });
 
-test('app.js calls solvabilityStatus on state change', () => {
-    assert.ok(appJsContent.includes('gameState.solvabilityStatus()'), 'app.js should call solvabilityStatus');
+test('app.js hint button checks solvability details', () => {
+    assert.ok(appJsContent.includes('solv.solvable'), 'app.js should check solvable property');
 });
 
 test('app.js checks pathSearch for stuck detection', () => {
     assert.ok(appJsContent.includes('solv.pathSearch'), 'app.js should check pathSearch result');
 });
 
-test('app.js displays solvability warning in status message', () => {
-    assert.ok(appJsContent.includes("solv.message"), 'app.js should display solvability message');
+test('app.js displays hint result in status message', () => {
+    assert.ok(appJsContent.includes("statusMsg.textContent"), 'app.js should update status message with hint');
 });
 
 test('app.js handles pathSearch.hasPath for stuck message', () => {
@@ -137,9 +142,14 @@ test('app.js does NOT listen for S key as solve shortcut (auto-resolve is automa
     );
 });
 
-test('app.js comment explains S key removal', () => {
+test('app.js listens for H key as hint shortcut', () => {
+    assert.ok(appJsContent.includes("e.key === 'h'"), 'Should listen for h key for hint');
+});
+
+test('app.js hint comment replaces solve comment', () => {
+    // Should have a hint-related comment in the keyboard section
     assert.ok(
-        appJsContent.includes('No \"S\" solve shortcut'),
-        'Should have a comment explaining why S key was removed'
+        appJsContent.includes('h = hint') || appJsContent.includes('Hint on'),
+        'Should have comment explaining H key for hint'
     );
 });

@@ -11,7 +11,7 @@ function initApp() {
     const resetBtn = document.getElementById('reset-btn');
     const undoBtn = document.getElementById('undo-btn');
     const redoBtn = document.getElementById('redo-btn');
-    const solveBtn = document.getElementById('solve-btn');
+    const hintBtn = document.getElementById('hint-btn');
     const statusMsg = document.getElementById('status-msg');
 
     if (newGameBtn) {
@@ -84,29 +84,51 @@ function initApp() {
         });
     }
 
-    // --- Solve button ---
-    if (solveBtn) {
-        solveBtn.addEventListener('click', async () => {
-            console.log('Solve button clicked');
-            if (solveBtn.disabled) return;
-            solveBtn.disabled = true;
-            if (statusMsg) statusMsg.textContent = 'Solving...';
-            const ok = await gameState.partialResolve();
-            if (ok) {
-                console.log('Partial-resolve successful');
-                if (gameState.win) {
-                    if (statusMsg) statusMsg.textContent = 'Solved!';
+    // --- Hint button ---
+    if (hintBtn) {
+        hintBtn.addEventListener('click', async () => {
+            console.log('Hint button clicked');
+            hintBtn.disabled = true;
+            if (statusMsg) statusMsg.textContent = 'Checking solvability...';
+
+            try {
+                const solv = await gameState.solvabilityStatus();
+                if (!solv) {
+                    if (statusMsg) statusMsg.textContent = 'Unable to check solvability.';
+                } else if (gameState.win) {
+                    if (statusMsg) statusMsg.textContent = '🎉 You already won!';
+                } else if (solv.deadlocked) {
+                    if (statusMsg) statusMsg.textContent = '💀 No legal moves — game is deadlocked!';
+                } else if (solv.solvable === 'no') {
+                    if (statusMsg) statusMsg.textContent = '⚠️ ' + solv.message;
+                } else if (solv.solvable === 'likely_no') {
+                    if (solv.pathSearch && !solv.pathSearch.hasPath) {
+                        if (statusMsg) statusMsg.textContent = '⚠️ Stuck? Try a different approach — no move sequence found';
+                    } else {
+                        if (statusMsg) statusMsg.textContent = '⚠️ ' + solv.message;
+                    }
+                } else if (solv.solvable === 'likely_yes') {
+                    if (statusMsg) statusMsg.textContent = '✅ ' + solv.message;
                 } else {
-                    if (statusMsg) statusMsg.textContent = 'Game ready!';
+                    if (statusMsg) statusMsg.textContent = solv.message || 'Game is playable.';
                 }
-            } else {
-                console.log('Partial-resolve failed');
-                if (statusMsg) statusMsg.textContent = 'Nothing to solve';
-                setTimeout(() => { if (statusMsg) statusMsg.textContent = 'Game ready!'; }, 2000);
+
+                // Show extra details in a brief flash
+                if (solv) {
+                    const details = [];
+                    if (solv.freeCellsAvailable !== undefined) details.push(`${solv.freeCellsAvailable} free cells`);
+                    if (solv.emptyColumns !== undefined) details.push(`${solv.emptyColumns} empty columns`);
+                    if (solv.blockedCount !== undefined && solv.blockedCount > 0) details.push(`${solv.blockedCount} blocked`);
+                    if (details.length > 0) {
+                        console.log('Hint details:', details.join(', '));
+                    }
+                }
+            } catch (err) {
+                console.error('Error getting hint:', err);
+                if (statusMsg) statusMsg.textContent = 'Error getting hint.';
+            } finally {
+                hintBtn.disabled = false;
             }
-            // Re-check button state after resolve attempt
-            const canSolve = await gameState.canPartialResolve();
-            solveBtn.disabled = !canSolve;
         });
     }
 
@@ -115,44 +137,40 @@ function initApp() {
         if (resetBtn) resetBtn.disabled = !gameState.canUndo;
         if (undoBtn) undoBtn.disabled = !gameState.canUndo;
         if (redoBtn) redoBtn.disabled = !gameState.canRedo;
-        // Check if partial auto-resolve is available
-        if (solveBtn) {
-            const canSolve = await gameState.canPartialResolve();
-            solveBtn.disabled = !canSolve;
-        }
+        // Hint is always available when game is not won
+        if (hintBtn) hintBtn.disabled = gameState.win;
+
         // Check for win
         if (gameState.win) {
             console.log('Game won!');
-            if (statusMsg) statusMsg.textContent = 'You win!';
+            if (statusMsg) statusMsg.textContent = '🎉 You win!';
             // Disable gameplay buttons (keep New Game enabled)
             if (resetBtn) resetBtn.disabled = true;
             if (undoBtn) undoBtn.disabled = true;
             if (redoBtn) redoBtn.disabled = true;
-            if (solveBtn) solveBtn.disabled = true;
+            if (hintBtn) hintBtn.disabled = true;
             const winModal = document.querySelector('win-notification');
             if (winModal) winModal.show();
-        } else {
-            // Check solvability (only when not won)
-            const solv = await gameState.solvabilityStatus();
-            if (solv) {
-                if (solv.solvable === 'likely_no' && solv.pathSearch && !solv.pathSearch.hasPath) {
-                    if (statusMsg) statusMsg.textContent = '⚠️ Stuck? Try a different approach — no move sequence found';
-                } else if (solv.solvable === 'likely_no') {
-                    if (statusMsg) statusMsg.textContent = '⚠️ ' + solv.message;
-                } else if (solv.deadlocked) {
-                    if (statusMsg) statusMsg.textContent = '⚠️ ' + solv.message;
-                }
-            }
         }
     });
 
-    // --- Keyboard shortcuts: Ctrl+Z = undo, Ctrl+Y / Ctrl+Shift+Z = redo ---
-    // (No "S" solve shortcut — auto-move to foundations is now automatic)
+    // --- Keyboard shortcuts ---
+    // Ctrl+Z = undo, Ctrl+Y / Ctrl+Shift+Z = redo
+    // h = hint (no modifier)
     document.addEventListener('keydown', async (e) => {
         // Don't trigger shortcuts when typing in an input
         if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
+
+        // Hint on 'h' (no modifier needed)
+        if (e.key === 'h' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+            e.preventDefault();
+            if (hintBtn && !hintBtn.disabled) {
+                hintBtn.click();
+            }
+            return;
+        }
+
         if (!e.ctrlKey && !e.metaKey) {
-            // No 's' shortcut: foundation moves are auto-resolved
             return;
         }
         if (e.key === 'z' && !e.shiftKey) {

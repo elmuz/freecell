@@ -28,25 +28,25 @@ class TableauColumn extends HTMLElement {
 
     render() {
         const cards = gameState.tableau[this.columnIndex] || [];
-        const cardOffset = 56;
+        const cardOffset = 70;
 
         this.shadowRoot.innerHTML = `
             <style>
                 :host {
                     display: block;
-                    width: 150px;
+                    width: 180px;
                     min-height: 370px;
-                    border: 2px dashed #666;
-                    border-radius: 8px;
+                    border: 2px dashed #888;
+                    border-radius: 10px;
                     padding: 0;
                     box-sizing: border-box;
                     position: relative;
-                    background: rgba(255,255,255,0.1);
+                    background: rgba(255,255,255,0.08);
                 }
                 .cards-container {
                     position: relative;
                     width: 100%;
-                    min-height: 210px;
+                    min-height: 252px;
                 }
                 game-card {
                     position: absolute;

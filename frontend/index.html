@@ -18,20 +18,20 @@
             color: white;
         }
         #app {
-            padding: 36px;
+            padding: 48px;
         }
         .toolbar {
             display: flex;
-            gap: 16px;
-            margin-bottom: 36px;
+            gap: 18px;
+            margin-bottom: 48px;
             align-items: center;
         }
         .toolbar button {
-            padding: 14px 28px;
-            font-size: 20px;
+            padding: 18px 32px;
+            font-size: 22px;
             cursor: pointer;
             border: 1px solid #fff;
-            border-radius: 4px;
+            border-radius: 6px;
             background: rgba(255,255,255,0.2);
             color: white;
         }
@@ -44,6 +44,11 @@
         }
         #status-msg {
             color: #ff0;
+            font-size: 16px;
+            margin-left: 8px;
+        }
+        .hint-result {
+            color: #aef;
             font-size: 14px;
         }
     </style>
@@ -55,7 +60,7 @@
             <button id="reset-btn" disabled>Reset</button>
             <button id="undo-btn" disabled>Undo</button>
             <button id="redo-btn" disabled>Redo</button>
-            <button id="solve-btn" disabled>Solve</button>
+            <button id="hint-btn">Hint</button>
             <span id="status-msg">Loading...</span>
         </div>
         <game-board></game-board>

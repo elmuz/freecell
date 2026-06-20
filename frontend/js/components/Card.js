@@ -1,7 +1,12 @@
 /**
  * Custom Element: <game-card>
- * Renders a single playing card with rank, suit, and color
- * Draggable by default for DnD
+ * Renders a single playing card with rank, suit, and color.
+ * Draggable by default for DnD.
+ *
+ * Rich card face design with:
+ *   - Corner rank + suit markers (top-left + bottom-right)
+ *   - Standard two-column pip layout for number cards
+ *   - Large centered letter for face cards, large symbol for Ace
  *
  * Double-click support:
  *   - Single card (top of column or free cell): auto-move to
@@ -32,14 +37,89 @@ class GameCard extends HTMLElement {
     }
 
     /**
-     * Render card content with explicit text color (avoid visibility issues)
+     * Build the center pip pattern for a number card.
+     *
+     * Uses column-based layout:
+     *   - 2, 3: single column, stacked vertically
+     *   - 4, 6: two columns (2+2, 3+3)
+     *   - 5, 7, 8, 9, 10: three columns with centered middle
+     *     (2+1+2, 3+1+3, 3+2+3, 4+1+4, 4+2+4)
+     */
+    _buildPipPattern(rank, suitSymbol, symClass) {
+        const s = `<span class="${symClass}">${suitSymbol}</span>`;
+
+        // Each entry = count of symbols in that column
+        const patterns = {
+            '2':  [2],           // single column, 2 stacked
+            '3':  [3],           // single column, 3 stacked
+            '4':  [2, 2],        // two columns, 2+2
+            '5':  [2, 1, 2],     // three columns, 2+1+2
+            '6':  [3, 3],        // two columns, 3+3
+            '7':  [3, 1, 3],     // three columns, 3+1+3
+            '8':  [3, 2, 3],     // three columns, 3+2+3
+            '9':  [4, 1, 4],     // three columns, 4+1+4
+            '10': [4, 2, 4],     // three columns, 4+2+4
+        };
+
+        const cols = patterns[rank];
+        if (!cols) return '';
+
+        if (cols.length === 1) {
+            return `
+                <div class="pip-col-1">
+                    ${Array(cols[0]).fill(s).join('')}
+                </div>
+            `;
+        }
+
+        const gridClass = cols.length === 2 ? 'pip-grid-2col' : 'pip-grid-3col';
+        return `
+            <div class="${gridClass}">
+                ${cols.map((count, i) => `
+                    <div class="pip-col ${i === 1 && cols.length === 3 ? 'pip-col-center' : ''}">
+                        ${Array(count).fill(s).join('')}
+                    </div>
+                `).join('')}
+            </div>
+        `;
+    }
+
+    /**
+     * Build the center pattern for a card based on rank and suit symbol.
+     */
+    _buildCenterPattern(rank, suitSymbol, color) {
+        const symClass = color === 'red' ? 'sym-red' : 'sym-black';
+        const s = suitSymbol;
+
+        switch (rank) {
+            case 'A':
+                return `
+                    <div class="center-layout ace-layout">
+                        <span class="ace-sym ${symClass}">${s}</span>
+                    </div>
+                `;
+            case '2': case '3': case '4': case '5':
+            case '6': case '7': case '8': case '9': case '10':
+                return this._buildPipPattern(rank, s, symClass);
+            case 'J': case 'Q': case 'K':
+                return `
+                    <div class="center-layout face-layout">
+                        <span class="face-letter ${symClass}">${rank}</span>
+                    </div>
+                `;
+            default:
+                return '';
+        }
+    }
+
+    /**
+     * Render card content with rich face design.
      */
     render() {
         const suit = this.getAttribute('suit') || 'hearts';
         const rank = this.getAttribute('rank') || 'A';
         const color = this.getAttribute('color') || 'red';
         const faceUp = this.getAttribute('face-up') !== 'false';
-        const cardId = this.getAttribute('card-id') || '';
 
         // Suit symbols
         const suitSymbols = {
@@ -48,13 +128,15 @@ class GameCard extends HTMLElement {
             'clubs': '♣',
             'spades': '♠'
         };
+        const suitSymbol = suitSymbols[suit] || '?';
+        const centerPattern = this._buildCenterPattern(rank, suitSymbol, color);
 
         this.shadowRoot.innerHTML = `
             <style>
                 :host {
                     display: inline-block;
-                    width: 150px;
-                    height: 210px;
+                    width: 180px;
+                    height: 252px;
                     margin: 0;
                 }
                 .card {
@@ -62,39 +144,171 @@ class GameCard extends HTMLElement {
                     height: 100%;
                     background: white;
                     border: 1px solid #333;
-                    border-radius: 8px;
+                    border-radius: 10px;
                     position: relative;
                     padding: 0;
                     box-sizing: border-box;
                     cursor: grab;
                     user-select: none;
-                    color: ${color === 'red' ? '#e00' : '#000'};
-                    font-family: Arial, sans-serif;
-                    box-shadow: 0 2px 4px rgba(0,0,0,0.2);
+                    font-family: 'Segoe UI', Arial, sans-serif;
+                    box-shadow: 0 2px 6px rgba(0,0,0,0.25);
+                    overflow: hidden;
+                    color: ${color === 'red' ? '#cc0000' : '#111'};
                 }
                 .card.dragging {
                     opacity: 0.5;
                 }
-                .rank-suit {
+                .face-down {
+                    background: linear-gradient(135deg, #1a7b1a 0%, #145c14 100%);
+                    border-color: #0f4f0f;
+                }
+                .face-down::after {
+                    content: '♠♥♦♣';
                     position: absolute;
-                    top: 4px;
-                    left: 6px;
+                    top: 50%;
+                    left: 50%;
+                    transform: translate(-50%, -50%);
+                    font-size: 48px;
+                    color: rgba(255,255,255,0.15);
+                    letter-spacing: 8px;
+                }
+
+                /* ---- Corner markers ---- */
+                .corner {
+                    position: absolute;
                     display: flex;
-                    gap: 2px;
-                    font-size: 30px;
+                    flex-direction: column;
+                    align-items: center;
+                    line-height: 1;
+                    z-index: 2;
+                }
+                .corner-tl {
+                    top: 6px;
+                    left: 8px;
+                }
+                .corner-br {
+                    bottom: 6px;
+                    right: 8px;
+                    transform: rotate(180deg);
+                }
+                .corner .rank {
+                    font-size: 26px;
                     font-weight: bold;
+                    letter-spacing: -1px;
+                }
+                .corner .suit {
+                    font-size: 22px;
+                    margin-top: -3px;
+                }
+
+                /* ---- Center pattern ---- */
+                .center-area {
+                    position: absolute;
+                    top: 50%;
+                    left: 50%;
+                    transform: translate(-50%, -50%);
+                    z-index: 1;
+                    width: 100%;
+                    box-sizing: border-box;
+                }
+
+                .center-layout {
+                    display: flex;
+                    flex-direction: column;
+                    align-items: center;
+                    justify-content: center;
+                }
+
+                /* Symbol colors */
+                .sym-red {
+                    color: #cc0000;
+                }
+                .sym-black {
+                    color: #111;
+                }
+
+                /* ---- Ace: large center symbol ---- */
+                .ace-layout {
+                    min-height: 100px;
+                    justify-content: center;
+                }
+                .ace-sym {
+                    font-size: 80px;
                     line-height: 1;
                 }
-                .face-down {
-                    background: #1a7b1a;
-                    color: white;
+
+                /* ---- Pip layouts ---- */
+                /* Single column (2, 3) */
+                .pip-col-1 {
+                    display: flex;
+                    flex-direction: column;
+                    align-items: center;
+                    gap: 0;
+                    line-height: 1;
+                }
+                .pip-col-1 span {
+                    font-size: 30px;
+                    line-height: 1;
+                }
+
+                /* Two columns (4, 6) */
+                .pip-grid-2col {
+                    display: flex;
+                    flex-direction: row;
+                    justify-content: center;
+                    gap: 18px;
+                }
+
+                /* Three columns (5, 7, 8, 9, 10) */
+                .pip-grid-3col {
+                    display: flex;
+                    flex-direction: row;
+                    justify-content: center;
+                    gap: 10px;
+                }
+
+                .pip-col {
+                    display: flex;
+                    flex-direction: column;
+                    align-items: center;
+                    gap: 0;
+                    line-height: 1;
+                }
+                .pip-col span {
+                    font-size: 30px;
+                    line-height: 1;
+                }
+                .pip-col-center {
+                    justify-content: center;
+                }
+
+                /* ---- Face cards (J, Q, K) ---- */
+                .face-layout {
+                    width: 100%;
+                    height: 120px;
+                    display: flex;
+                    align-items: center;
+                    justify-content: center;
+                }
+                .face-letter {
+                    font-size: 96px;
+                    font-weight: bold;
+                    line-height: 1;
+                    text-shadow: 0 0 12px rgba(255,255,255,0.8);
                 }
             </style>
             <div class="card ${faceUp ? '' : 'face-down'}" draggable="true">
                 ${faceUp ? `
-                    <div class="rank-suit">
+                    <div class="corner corner-tl">
                         <span class="rank">${rank}</span>
-                        <span class="suit">${suitSymbols[suit]}</span>
+                        <span class="suit">${suitSymbol}</span>
+                    </div>
+                    <div class="corner corner-br">
+                        <span class="rank">${rank}</span>
+                        <span class="suit">${suitSymbol}</span>
+                    </div>
+                    <div class="center-area">
+                        ${centerPattern}
                     </div>
                 ` : ''}
             </div>

@@ -73,10 +73,10 @@ test('All components render rank + suit at top-left', () => {
     });
 });
 
-test('TableauColumn uses 56px offset for stacking', () => {
+test('TableauColumn uses 70px offset for stacking', () => {
     const tableauPath = path.join(process.cwd(), 'frontend', 'js', 'components', 'TableauColumn.js');
     const tableauContent = fs.readFileSync(tableauPath, 'utf-8');
-    assert.ok(tableauContent.includes('const cardOffset = 56;'), 'Should use 56px card offset');
+    assert.ok(tableauContent.includes('const cardOffset = 70;'), 'Should use 70px card offset');
 });
 
 test('Components call gameState.move() for moves', () => {

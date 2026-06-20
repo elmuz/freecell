@@ -44,13 +44,13 @@ class Foundation extends HTMLElement {
             <style>
                 :host {
                     display: block;
-                    width: 150px;
-                    height: 210px;
-                    border: 2px dashed #666;
-                    border-radius: 8px;
+                    width: 180px;
+                    height: 252px;
+                    border: 2px dashed #888;
+                    border-radius: 10px;
                     padding:0;
                     box-sizing: border-box;
-                    background: rgba(255,255,255,0.1);
+                    background: rgba(255,255,255,0.08);
                     touch-action: none;
                 }
                 .empty {
@@ -60,10 +60,10 @@ class Foundation extends HTMLElement {
                     align-items: center;
                     justify-content: center;
                     color: #aaa;
-                    font-size: 36px;
+                    font-size: 44px;
                 }
                 .suit-hint {
-                    font-size: 36px;
+                    font-size: 44px;
                     opacity: 0.3;
                 }
             </style>
