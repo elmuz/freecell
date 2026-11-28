@@ -1,179 +1,78 @@
-# AGENTS.md -- FreeCell Project Agent Instructions
+# AGENTS.md — FreeCell
 
-## Project Overview
+FreeCell solitaire: a tested Python rules engine (FastAPI) behind a
+dependency-free JavaScript table. The core invariant is that **the Python engine
+is the only authority on legality**; the browser mirrors the rules solely to
+highlight legal drops before a round trip.
 
-FreeCell Solitaire web app: FastAPI backend + vanilla JS frontend (custom elements, shadow DOM). No build step, no npm, no framework.
+## Layout
 
-## Quick Start
+```
+main.py                     Card, GameState, rules, analysis, API, static mount
+tests/                      Backend tests (pytest), one file per concern
+frontend/index.html         App shell: menu bar, toolbar, board, status bar, dialogs
+frontend/css/app.css        All styling; geometry comes from CSS variables
+frontend/js/core/           Pure modules (no DOM): rules, cards, layout, store,
+                            api, settings — unit-tested with node:test
+frontend/js/ui/             DOM layer: board (render/FLIP/drag), chrome (menus,
+                            dialogs, status), input (keyboard), sound
+frontend/js/app.js          Bootstrap: wires store events to rendering
+frontend/js/tests/          Frontend unit tests (node:test)
+scripts/visual_check.py     Headless Chromium geometry + interaction audit
+docs/                       ARCHITECTURE.md, UX-PLAN.md, index.md
+```
+
+## Commands
 
 ```bash
-# Install dependencies
-uv sync --group dev
-
-# Run dev server (serves frontend at http://localhost:8000)
-uv run uvicorn main:app --reload
-
-# Run all backend tests
-uv run pytest tests/ -v
-
-# Run all frontend tests
-node --test frontend/js/tests/*.test.js
-
-# Lint
-uv run ruff check
-
-# Format
-uv run ruff format
-
-# Pre-commit (lint + format + tests)
+uv sync --group dev                      # dependencies
+make run                                 # dev server on :8000
+make test                                # pytest + node:test
+make test-backend test-frontend          # individually
+make visual-check                        # browser audit, screenshots in .artifacts/
+make lint format type-check              # ruff, ruff format, ty
 uv run pre-commit run --all-files
 ```
 
-## Project Structure
+## Engineering rules
 
-```
-freecell/
-├── main.py                    # FastAPI backend: game logic + API + static files
-├── pyproject.toml             # Python deps, tool config (ruff, pytest, coverage)
-├── Makefile                   # Task shortcuts
-├── .pre-commit-config.yaml    # Hooks: ruff, ty, pytest
-├── .editorconfig              # Editor consistency
-├── .python-version            # 3.13
-├── AGENTS.md                  # This file
-├── LICENSE                    # MIT
-├── README.md                  # User-facing docs
-├── docs/
-│   └── ARCHITECTURE.md        # Detailed architecture
-├── .agent/                    # Agent memory and context
-├── tests/                     # Backend tests (74 total)
-│   ├── conftest.py            # Shared fixtures
-│   ├── test_game_logic.py     # 43 tests: game rules, selection, win detection
-│   ├── test_api.py            # 17 tests: API endpoints
-│   ├── test_init.py           # 2 tests: initialization
-│   └── test_undo_redo.py      # 12 tests: undo/redo stack behavior
-└── frontend/
-    ├── index.html             # Entry point, loads all JS modules
-    └── js/
-        ├── app.js             # Bootstrap: deal, toolbar buttons, keyboard shortcuts, win check
-        ├── state/
-        │   ├── gameState.js   # Singleton: API sync, dispatches state-changed
-        │   └── selectionState.js  # Singleton: card/stack selection tracking
-        ├── components/
-        │   ├── Card.js        # <game-card> -- renders card, drag+drop, dblclick
-        │   ├── Board.js       # <game-board> -- layout: free cells, foundations, tableau
-        │   ├── FreeCell.js    # <free-cell> -- drop target for free cells
-        │   ├── Foundation.js  # <game-foundation> -- drop target for foundations
-        │   ├── TableauColumn.js   # <tableau-column> -- renders card stacks
-        │   └── WinNotification.js # <win-notification> -- win modal
-        └── tests/             # Frontend tests (76 total, node:test, source-file static analysis)
-            ├── card.test.js
-            ├── tableau.test.js
-            ├── dnd.test.js
-            ├── gameState.test.js
-            ├── integration.test.js
-            ├── setup.test.js
-            ├── dblclick.test.js
-            └── undo_redo.test.js
-```
+1. **Engine first.** Move validation, auto-play, solvability and hint logic live
+   in `main.py`. Add a Python test for every rule change.
+2. **The JS rules mirror is for feedback only.** `frontend/js/core/rules.js`
+   must agree with `move_card`; when the two disagree the server wins and the
+   browser snaps the card back. Keep `frontend/js/tests/rules.test.js` in sync.
+3. **No DOM in `core/`.** Those modules are unit-tested in Node with no jsdom.
+4. **One geometry source.** Sizes come from `computeLayout()` and are applied as
+   `--card-w`, `--card-h`, `--strip`. Never hardcode a card size or stack offset
+   in CSS or JS.
+5. **Animate with FLIP.** Reuse card elements (keyed by card id) and animate the
+   delta; do not recreate cards per render, or animations and focus are lost.
+6. **One user action = one undo step.** The API's `collapse_history` groups the
+   auto-play cascade with the move that triggered it.
+7. **Mutations are serialised** by an `asyncio.Lock`; auto-play and a second tab
+   must not interleave.
+8. **Persistence is local.** `localStorage` holds settings, statistics and the
+   saved session; no user data goes to the server.
+9. **Accessibility is not optional.** Every card and pile has an `aria-label`;
+   the board is fully keyboard-operable; `prefers-reduced-motion` is respected.
+10. **Tests that can see.** Anything about layout, drag or animation must be
+    verifiable in a browser. `scripts/visual_check.py` is the gate; extend it
+    rather than adding source-grep assertions.
 
-## Architecture
+## What not to do
 
-### Backend (`main.py`)
+- Do not reintroduce shadow DOM, custom elements or native HTML5 drag-and-drop.
+  They caused untestable geometry, duplicated drag data and no touch support.
+- Do not hardcode pixel sizes for cards, pips or offsets.
+- Do not move game rules into JavaScript and leave the Python engine unused.
+- Do not add a build step, npm runtime dependency or framework.
+- Do not make the test suite depend on Playwright for the default `make test`;
+  the browser audit is an explicit, optional target.
+- Do not commit `.artifacts/`.
 
-Single file containing:
-- `Card` class -- suit, rank, color, serialization
-- `GameState` class -- free_cells (4), foundations (4), tableau (8), deal, move_card, is_win, undo/redo history, selection tracking, auto-resolve (dummy resolution)
-- FastAPI endpoints: GET /, POST /api/deal, POST /api/move, GET /api/state, GET /api/check-win, POST /api/undo, POST /api/redo, POST /api/reset, GET /api/can-auto-resolve, POST /api/auto-resolve
-- `app.mount("/", StaticFiles(directory="frontend", html=True))` serves the frontend
+## Reference
 
-Game state is in-memory (single game instance). All move validation is server-side. `get_state()` returns `win`, `canUndo`, `canRedo`, and `activeSelection` in addition to the board.
-
-### Frontend (Custom Elements)
-
-**State:**
-- `gameState` (singleton, extends EventTarget) -- syncs with backend via fetch, dispatches `state-changed`. Tracks `freeCells`, `foundations`, `tableau`, `canUndo`, `canRedo`, `win`.
-- `selectionState` (singleton, extends EventTarget) -- tracks selected card/stack, dispatches `selection-changed`
-
-**Component hierarchy:**
-```
-<game-board>
-  ├── <free-cell> × 4
-  │   └── <game-card drag-source="freecell" drag-index="N">
-  ├── <game-foundation> × 4
-  │   └── <game-card drag-source="foundation" drag-index="N">
-  └── <tableau-column> × 8
-      └── <game-card> × N  (no drag-source; TableauColumn overrides dragstart)
-```
-
-**Toolbar (in index.html):**
-- New Game, Reset, Undo, Redo, Solve buttons + status message
-- Keyboard shortcuts: Ctrl+Z (undo), Ctrl+Y / Ctrl+Shift+Z (redo)
-
-### Drag-and-Drop Architecture
-
-**Critical pattern:** Drag data is set in TWO places depending on context:
-
-1. **FreeCell and Foundation**: Set `drag-source` and `drag-index` attributes on `<game-card>`. Card.js's `setupDrag()` reads these and builds structured JSON drag data automatically.
-
-2. **TableauColumn**: Does NOT set drag-source on `<game-card>`. Instead, after render it attaches a `dragstart` listener on each `<game-card>` that builds stack-aware drag data (`{source: 'tableau', columnIndex, cardIndex, stackIds}`). This overrides Card.js's default plain-text drag data.
-
-**Drag data formats:**
-| Source | Format |
-|--------|--------|
-| Tableau | `{"source":"tableau","columnIndex":N,"cardIndex":M,"stackIds":["id1","id2"]}` |
-| FreeCell | `{"source":"freecell","cellIndex":N}` |
-| Foundation | `{"source":"foundation","foundationIndex":N}` |
-
-**Event flow:**
-1. User starts drag on `.card` (inside Card.js shadow DOM)
-2. Card.js `dragstart` fires -- sets initial data based on `drag-source` attr (or plain card-id for tableau)
-3. For tableau only: TableauColumn's post-render listener fires and overwrites with stack data
-4. Drop target's `drop` handler parses JSON, calls `gameState.move()`
-5. `gameState.move()` POSTs to `/api/move`, receives new state, dispatches `state-changed`
-
-### Key Conventions
-
-- **Custom element names must contain a hyphen** (W3C requirement)
-- **Shadow DOM**: All components use `{ mode: 'open' }`
-- **State flow**: Backend is source of truth. Frontend calls API -> updates -> dispatches event -> components re-render
-- **No framework**: Vanilla JS ES6 modules, no npm, no build step
-- **Debug prints**: Backend `move_card()` has DEBUG print statements -- keep them, they help diagnose issues (user preference)
-- **Selection**: `selectionState` tracks selection. Components call `selectionState.selectCard/selectStack/deselect`. No visual feedback is applied automatically -- components must listen to `selection-changed` event if they want to show it.
-
-### Known Pitfalls
-
-1. **Shadow DOM event propagation**: Events from inside shadow DOM bubble up to the shadow host but NOT to the parent document. Event listeners on the host element (like `<game-card>`) work; listeners on ancestors do NOT see events from inside shadow DOM children.
-
-2. **Drag + click conflict**: Never call `e.preventDefault()` in `mousedown` handlers where you also want drag to work. It kills the native drag sequence. Use `click` event for tap/selection detection instead.
-
-3. **Drag data overwrite order**: For tableau cards, both Card.js and TableauColumn.js attach `dragstart` listeners. Card.js's runs first (inside shadow DOM), then TableauColumn's (on the host element). TableauColumn's data wins because it fires second and overwrites `dataTransfer`.
-
-4. **`render()` replaces innerHTML**: Every call to `this.shadowRoot.innerHTML = ...` destroys all child elements and their event listeners. Always re-attach listeners AFTER setting innerHTML. TableauColumn does this with `setTimeout(() => { ... }, 0)`.
-
-5. **Never attach event listeners inside `render()` for the host element**: Listeners on the host (not inside shadow DOM) survive innerHTML replacement, so adding them in `render()` causes duplicates. Attach host-level listeners in `connectedCallback()` instead.
-
-6. **`attributeChangedCallback` fires for observed attributes**: If you add `drag-source` and `drag-index` to `observedAttributes` in Card.js, the callback fires on render. Make sure the callback only calls `render()` and doesn't re-setup drag (drag is setup once in `connectedCallback`).
-
-### Adding a New Component
-
-1. Create `js/components/MyComponent.js` with custom element class
-2. Import `gameState` from `../state/gameState.js`
-3. In `connectedCallback`: listen to `state-changed`, call `this.render()`
-4. In `render()`: set `this.shadowRoot.innerHTML`, then re-attach event listeners that target shadow DOM children
-5. In `index.html`: add `<script type="module" src="../js/components/MyComponent.js"></script>` BEFORE `app.js`
-6. Use the component in HTML or another component's template
-
-### Adding a New API Endpoint
-
-1. Add Pydantic model in `main.py` for request body (if needed)
-2. Add endpoint function with `@app.post(...)` or `@app.get(...)`
-3. Validate inputs, call `game.state.move_card(...)` or similar
-4. Return `game.get_state()` on success, raise `HTTPException(400, ...)` on failure
-5. Add tests in `tests/test_api.py`
-
-### Testing Conventions
-
-- Backend: pytest, fixtures in `conftest.py`, test classes grouped by feature
-- Frontend: node:test, source-file static analysis (read component file, assert on content)
-- Coverage target: 80% backend (currently ~91%)
-- Run `make test` for all tests
+- [README.md](README.md) — user-facing docs and controls
+- [docs/index.md](docs/index.md) — documentation index
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — design and data flow
+- [docs/UX-PLAN.md](docs/UX-PLAN.md) — the overhaul plan and its verification

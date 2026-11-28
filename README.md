@@ -1,252 +1,147 @@
 # FreeCell Solitaire Web App
 
-A self-contained, visually polished FreeCell web application built with Python FastAPI backend and vanilla JavaScript frontend. No external runtime dependencies — all code bundled locally.
+A self-contained FreeCell game: a tested Python rules engine behind a FastAPI
+API, and a dependency-free JavaScript table in the browser. No build step, no
+npm packages, no external assets — only the deck you already know.
 
 ## Features
 
-- **Full FreeCell gameplay** — Deal, move cards & stacks, build foundations
-- **Double-click to auto-move** — Priority: foundation first, then free cell
-- **Drag-and-drop** — Native HTML5 DnD with visual feedback across all zones
-- **Stack move validation** — `(free_cells + 1) × 2^(empty_columns)`
-- **Undo / Redo** — Full move history with Ctrl+Z / Ctrl+Y keyboard shortcuts
-- **Reset** — Return to the initial dealt state
-- **Auto-solve** — One-click dummy resolution when the game is trivially solvable
-- **Win detection** — Automatic win notification modal
-- **Card selection** — Click to select any card (free cell, foundation, tableau)
-- **Zero build step** — Vanilla JS (ES6 modules), no npm required
-- **74 backend + 76 frontend = 150 passing tests**
-- **Programmatically testable** — RESTful JSON API for all game operations
+- **Full FreeCell rules** — deals, single cards, multi-card stacks, foundations
+- **Table that fits** — the board scales to the window; 8 columns always fit,
+  from a 390 px phone in portrait to 4K. Card faces are vector (SVG), so they
+  stay sharp at any size.
+- **Drag with Pointer Events** — mouse, touch and pen; a lifted stack follows
+  the pointer, legal piles highlight, illegal drops snap back
+- **Click-to-move** — click a card, legal destinations light up, click one;
+  click the card again to send it home. `Esc` cancels.
+- **Double-click** — foundation, then a free cell, then the best column
+- **Animated transitions** — FLIP card flights, deal animation, auto-play
+  cascade; respects `prefers-reduced-motion` and an in-app toggle
+- **Windows-style chrome** — menu bar, toolbar, status bar with game number,
+  moves and elapsed time, statistics, select-game dialog, help
+- **Reproducible deals** — every deal is a seed, so `Game #42` is always the
+  same layout and can be replayed or shared
+- **Resume after reload** — the position and clock are saved locally
+- **Undo / redo as user actions** — one `Ctrl+Z` undoes a move *and* the
+  auto-play cascade it triggered
+- **Auto-play** — safe cards go home automatically (toggleable)
+- **Hint** — highlights a concrete recommended move, not an essay
+- **Keyboard playable** — cursor navigation, shortcuts, screen-reader labels
+- **Auto-resolve** — when no decisions remain, the game finishes itself
 
-## Quick Start
+Tests: 166 backend + 43 frontend unit tests, plus a 36-check browser harness
+that measures real geometry and drives real input.
 
-### Prerequisites
-
-- Python 3.13+
-- `uv`
-- Node.js 20+ (for frontend tests only — not required for app runtime)
-
-### Install & Run
-
-```bash
-# Install dependencies (with dev extras for testing)
-uv sync --group dev
-
-# Run the development server
-make run
-# or: uv run uvicorn main:app --reload
-
-# Run all tests
-make test
-
-# Run backend tests only
-make test-backend
-
-# Run frontend tests only
-make test-frontend
-```
-
-Open **http://localhost:8000** to play!
-
-## Architecture
-
-```
-freecell/
-├── main.py                          # FastAPI backend: game logic + API + static files
-├── pyproject.toml                   # Python dependencies (uv), tool config
-├── Makefile                         # Task shortcuts (run, test, lint, format)
-├── AGENTS.md                        # Agent instructions
-├── LICENSE                          # MIT
-├── README.md                        # This file
-├── .pre-commit-config.yaml          # Hooks: ruff, ty, pytest
-├── .editorconfig                    # Editor consistency
-├── .gitignore                       # Git ignore patterns
-├── .python-version                  # Python 3.13
-├── tests/                           # Backend tests (74 total)
-│   ├── conftest.py                  # Shared fixtures
-│   ├── test_game_logic.py           # 43 tests: game rules, selection, win
-│   ├── test_api.py                  # 17 tests: API endpoints
-│   ├── test_init.py                 # 2 tests: initialization
-│   └── test_undo_redo.py            # 12 tests: undo/redo stack behavior
-├── frontend/
-│   ├── index.html                   # Entry point (green felt background)
-│   └── js/
-│       ├── app.js                   # Bootstrap, toolbar buttons, keyboard shortcuts
-│       ├── state/
-│       │   ├── gameState.js         # Singleton: API sync, dispatches state-changed
-│       │   └── selectionState.js    # Singleton: card/stack selection tracking
-│       ├── components/
-│       │   ├── Card.js             # <game-card> — renders card, drag+drop, dblclick
-│       │   ├── TableauColumn.js    # <tableau-column> — 8 cols, 56px stack offset
-│       │   ├── FreeCell.js         # <free-cell> — 4 slots, 1 card max
-│       │   ├── Foundation.js       # <game-foundation> — A→K by suit, suit hint
-│       │   ├── Board.js            # <game-board> — layout: free cells, foundations, tableau
-│       │   └── WinNotification.js  # <win-notification> — win modal
-│       └── tests/                   # 76 frontend unit tests (node:test)
-│           ├── card.test.js
-│           ├── tableau.test.js
-│           ├── dnd.test.js
-│           ├── gameState.test.js
-│           ├── integration.test.js
-│           ├── setup.test.js
-│           ├── dblclick.test.js
-│           └── undo_redo.test.js
-└── docs/
-    └── ARCHITECTURE.md              # Detailed architecture & data models
-```
-
-See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for detailed design documentation.
-
-## Game Rules (Quick Reference)
-
-- **Tableau**: Build down in alternating colors (e.g., ♣10 → ♥9)
-- **Foundations**: Build up by same suit, Ace → King
-- **Free Cells**: Hold any single card (max 4)
-- **Stack Moves**: `max_cards = (free_cells_available + 1) × 2^(empty_tableau_columns)`
-
-## Features in Detail
-
-### Double-Click Auto-Move
-Double-click any card to automatically move it:
-1. **Try foundation** — if the card is the next needed for its suit
-2. **Try free cell** — if any free cell is empty
-3. **Do nothing** — if neither is valid
-
-### Keyboard Shortcuts
-- **Ctrl+Z** — Undo last move
-- **Ctrl+Y** / **Ctrl+Shift+Z** — Redo last undone move
-
-### Toolbar Buttons
-- **New Game** — Deal a fresh shuffled game
-- **Reset** — Return to the initial dealt state
-- **Undo / Redo** — Navigate move history
-- **Solve** — Auto-solve when the position is trivially solvable (disabled when not possible)
-
-### Win Detection
-When all 52 cards are on the foundations, a win modal automatically appears with a "Play Again" button.
-
-## API Endpoints
-
-All endpoints return JSON.
-
-| Method | Endpoint | Description |
-|--------|----------|-------------|
-| GET | `/` | Serves frontend (static files) |
-| POST | `/api/deal` | Deal new game, returns state |
-| POST | `/api/move` | Make a move, returns state or 400 |
-| GET | `/api/state` | Get current game state |
-| GET | `/api/check-win` | Check if game is won |
-| POST | `/api/undo` | Undo last move, returns state or 400 |
-| POST | `/api/redo` | Redo last undone move, returns state or 400 |
-| POST | `/api/reset` | Reset to initial dealt state, returns state or 400 |
-| GET | `/api/can-auto-resolve` | Check if remaining game can be trivially solved |
-| POST | `/api/auto-resolve` | Auto-move all cards to foundations, returns state |
-
-### Move Request Body
-
-```json
-{
-  "source_type": "tableau | freecell | foundation",
-  "source_idx": 0,
-  "target_type": "tableau | freecell | foundation",
-  "target_idx": 1,
-  "num_cards": 2
-}
-```
-
-For stack moves, the backend validates using the **bottom card of the stack** (the card that touches the target).
-
-### State Response
-
-```json
-{
-  "freeCells": [null | Card, ...],       // 4 slots
-  "foundations": [[Card], ...],           // 4 arrays (one per suit)
-  "tableau": [[Card], ...],              // 8 arrays
-  "activeSelection": ["hearts-A", ...],  // selected card IDs
-  "canUndo": true,
-  "canRedo": false,
-  "win": false
-}
-```
-
-## Development
+## Quick start
 
 ```bash
-# Backend tests
-uv run pytest tests/ -v
-
-# Frontend tests
-node --test frontend/js/tests/*.test.js
-
-# Lint
-uv run ruff check
-
-# Format
-uv run ruff format
-
-# Pre-commit hooks (lint + format + tests)
-uv run pre-commit run --all-files
+uv sync --group dev        # dependencies
+make run                   # http://localhost:8000
 ```
 
-### Pre-commit Hooks
+```bash
+make test                  # backend (pytest) + frontend (node:test)
+make visual-check          # headless Chromium geometry + interaction audit
+make lint format type-check
+```
 
-- **Ruff** linter & formatter
-- **ty** type checking (optional, allowed to fail)
-- **Pytest** with coverage (≥80% required, currently ~91%)
+The visual check writes screenshots to `.artifacts/ux/` (git-ignored). It is a
+dev-only tool: `uv run --with playwright python scripts/visual_check.py`.
 
-## Drag-and-Drop Architecture
+## Controls
 
-Three mechanisms set drag data depending on the source container:
+| Action | Mouse | Keyboard |
+| --- | --- | --- |
+| Select a card / stack | click | arrows + `Enter` |
+| Move | click a highlighted pile | `Enter` on the focused pile |
+| Send home / to a free cell | double-click, or click the selected card again | `Enter` twice |
+| Cancel | `Esc` | `Esc` |
+| Undo / redo | toolbar | `Ctrl+Z` / `Ctrl+Y` or `Ctrl+Shift+Z` |
+| New game / restart deal | menu | `F2` / `F3` |
+| Hint | toolbar | `H` |
+| Focus column / free cell | — | `1`–`8` / `A`–`D` |
+| Help | menu | `?` |
+| Send to free cell / foundation | right-click | — |
 
-| Source | Mechanism | Data Format |
-|--------|-----------|-------------|
-| Tableau | `dragstart` override in `TableauColumn` | `{"source":"tableau","columnIndex":N,"cardIndex":M,"stackIds":[...]}` |
-| FreeCell | `drag-source`/`drag-index` attributes on `<game-card>` | `{"source":"freecell","cellIndex":N}` |
-| Foundation | `drag-source`/`drag-index` attributes on `<game-card>` | `{"source":"foundation","foundationIndex":N}` |
+## Deals, saves and statistics
 
-**Event flow**: dragstart → dataTransfer → drop handler parses JSON → `gameState.move()` → POST `/api/move` → `state-changed` event → all components re-render.
+- **Game number** — shown in the status bar. `Game → Select game…` deals that
+  exact layout; the same number always produces the same cards.
+- **Resume** — the position, game number and elapsed time are saved in
+  `localStorage` after every action, and restored when you reload.
+- **Statistics** — games played/won, win rate, current and best streak, stored
+  locally. `Game → Statistics…`.
+- **Options** — auto-play, animations, sounds and high contrast.
 
-## Visual Design
+## API
 
-- **Card size**: 150×210px with 8px border-radius
-- **Colors**: `#e00` for red suits, `#000` for black
-- **Background**: Microsoft-style green felt (`#1a7b1a`)
-- **Tableau offset**: 56px per card with CSS transition
-- **Empty foundation**: Semi-transparent suit symbol hint (♥♦♣♠)
+All endpoints return JSON. The server is the source of truth; the browser
+mirrors the rules only to highlight legal targets instantly.
 
-## Debug Features
+| Method | Path | Purpose |
+| --- | --- | --- |
+| POST | `/api/deal` | New deal; body `{"seed": N}` optional |
+| POST | `/api/move` | Validate and apply a move |
+| POST | `/api/undo` | Undo the last user action |
+| POST | `/api/redo` | Redo |
+| POST | `/api/reset` | Back to the initial deal |
+| GET | `/api/state` | Current state |
+| GET | `/api/hint` | One concrete recommended move |
+| POST | `/api/restore` | Restore a saved position |
+| GET | `/api/check-win` | Win flag |
+| GET | `/api/can-auto-resolve` | Can the game finish itself? |
+| POST | `/api/auto-resolve` | Finish the game |
+| GET | `/api/can-partial-resolve` | Is a safe foundation move available? |
+| POST | `/api/partial-resolve` | Play all safe foundation moves |
+| GET | `/api/solvability-status` | Position assessment |
+| GET | `/api/solvability-path` | DFS horizon search |
 
-- **Backend**: `move_card()` logs all validation steps
-- **Frontend**: `gameState.move()` logs API calls
-- **Console**: `window.gameState` and `window.selectionState` for interactive debugging
+A move request:
 
-## Known Limitations
+```json
+{"source_type": "tableau", "source_idx": 3, "target_type": "tableau",
+ "target_idx": 5, "num_cards": 2, "auto_play": true}
+```
 
-- Single game instance (in-memory, one game per server)
-- No move counter or timer
-- No persistent games (localStorage/IndexedDB)
+The response is the new state plus `moves`: every internal step taken, in order,
+each with `card_ids` and an `auto` flag. The UI animates that list, and a single
+undo reverts all of it.
 
-## Roadmap (Future Ideas)
+## Project layout
 
-- [ ] Move counter & timer
-- [ ] Persistent games (localStorage or IndexedDB)
-- [ ] Game seed parameter (`/api/deal?seed=12345`)
-- [ ] AI hint system (beyond dummy resolution)
-- [ ] Keyboard shortcuts help overlay
-- [ ] Celebration animation on win
+```
+main.py                    FastAPI app: Card, GameState, rules, API, static files
+tests/                     Backend tests (166)
+frontend/
+  index.html               App shell: menu bar, toolbar, board, status bar, dialogs
+  css/app.css              All styling and CSS variables
+  js/
+    app.js                 Bootstrap and event wiring
+    core/                  Pure, testable modules
+      rules.js             FreeCell rules (mirror of the engine, for feedback)
+      cards.js             SVG card faces and labels
+      layout.js            Board geometry from the viewport and column heights
+      store.js             State, selection, undo/redo, settings, session
+      api.js               fetch wrapper
+      settings.js          localStorage: settings, stats, saved session
+    ui/
+      board.js             Piles, cards, FLIP animation, pointer drag
+      chrome.js            Menu bar, toolbar, status bar, dialogs
+      input.js             Keyboard shortcuts and cursor navigation
+      sound.js             Synthesised sounds (Web Audio, no files)
+    tests/                 Frontend unit tests (43, node:test)
+scripts/visual_check.py    Headless-Chromium geometry + interaction audit
+docs/                      Architecture and the UX overhaul plan
+```
 
-## Stack Notation
+## Documentation
 
-We use `[X, Y, Z]` where **Z is the top (visible) card**:
-- `[8, 7]` = 7 on top of 8
-- `[K, Q, J]` = J on top, Q middle, K bottom
+| Document | Contents |
+| --- | --- |
+| [docs/index.md](docs/index.md) | Documentation index |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Layers, data flow, rendering and drag design |
+| [docs/UX-PLAN.md](docs/UX-PLAN.md) | The overhaul plan, phases and their verification |
 
 ## License
 
-MIT
-
-## Acknowledgments
-
-- Microsoft FreeCell for the classic design inspiration
-- FreeCell solvers for stack move notation conventions
-- FastAPI for the clean async API foundation
+MIT — see [LICENSE](LICENSE).
