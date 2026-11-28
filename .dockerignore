@@ -1,0 +1,18 @@
+# The image needs main.py, frontend/, pyproject.toml, uv.lock and nothing else.
+.git
+.gitignore
+.github
+.venv
+.agent
+.idea
+__pycache__
+*.py[oc]
+*.egg-info
+.pytest_cache
+.ruff_cache
+.coverage
+.artifacts
+docs
+tests
+scripts
+*.md

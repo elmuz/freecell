@@ -1,0 +1,30 @@
+---
+# Deployment for Docker Compose and QNAP/Synology-style container stations.
+#
+#   FREECELL_TAG=1.0.0 docker compose up -d     # pinned release
+#   FREECELL_TAG=edge   docker compose up -d    # track main
+#
+# The game lives in server memory and the browser keeps the session in
+# localStorage, so there is nothing to mount and nothing to back up. Exactly
+# one replica: the engine is a single in-process GameState.
+
+services:
+  freecell:
+    image: ghcr.io/elmuz/freecell:${FREECELL_TAG:-latest}
+    container_name: freecell
+    ports:
+      - "${FREECELL_PORT:-8090}:8000"
+    environment:
+      # Engine tracing, noisy: only for debugging a rule problem.
+      FREECELL_DEBUG: "${FREECELL_DEBUG:-}"
+    restart: unless-stopped
+    # The app writes no files. Enforce it without giving anything up.
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m
+    security_opt:
+      - no-new-privileges:true
+    labels:
+      # Opt-in marker for Watchtower (`--label-enable`). Removing the label is
+      # how you stop automatic updates for this container only.
+      com.centurylinklabs.watchtower.enable: "true"

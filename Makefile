@@ -1,4 +1,4 @@
-.PHONY: run test test-backend test-frontend visual-check lint format type-check check clean
+.PHONY: run test test-backend test-frontend visual-check lint format type-check check image smoke clean
 
 # Run development server
 run:
@@ -18,6 +18,14 @@ test-frontend:
 # Render the app headless, drive real input, audit geometry, save screenshots
 visual-check:
 	uv run --with playwright python scripts/visual_check.py
+
+# Build the container image
+image:
+	docker build -t localhost/freecell:dev .
+
+# Build the image, run it and probe the API (same script CI uses)
+smoke:
+	scripts/smoke-container.sh
 
 # Lint
 lint:
