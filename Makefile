@@ -1,4 +1,4 @@
-.PHONY: run test test-backend test-frontend lint format type-check check clean
+.PHONY: run test test-backend test-frontend visual-check lint format type-check check clean
 
 # Run development server
 run:
@@ -14,6 +14,10 @@ test-backend:
 # Run frontend tests
 test-frontend:
 	node --test frontend/js/tests/*.test.js
+
+# Render the app headless, drive real input, audit geometry, save screenshots
+visual-check:
+	uv run --with playwright python scripts/visual_check.py
 
 # Lint
 lint:

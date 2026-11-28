@@ -2,80 +2,85 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>FreeCell - Microsoft Style</title>
-    <style>
-        * {
-            margin: 0;
-            padding: 0;
-            box-sizing: border-box;
-        }
-        body {
-            /* Green felt background like Microsoft FreeCell */
-            background: #1a7b1a;
-            min-height: 100vh;
-            font-family: Arial, sans-serif;
-            color: white;
-        }
-        #app {
-            padding: 48px;
-        }
-        .toolbar {
-            display: flex;
-            gap: 18px;
-            margin-bottom: 48px;
-            align-items: center;
-        }
-        .toolbar button {
-            padding: 18px 32px;
-            font-size: 22px;
-            cursor: pointer;
-            border: 1px solid #fff;
-            border-radius: 6px;
-            background: rgba(255,255,255,0.2);
-            color: white;
-        }
-        .toolbar button:hover {
-            background: rgba(255,255,255,0.4);
-        }
-        .toolbar button:disabled {
-            opacity: 0.5;
-            cursor: not-allowed;
-        }
-        #status-msg {
-            color: #ff0;
-            font-size: 16px;
-            margin-left: 8px;
-        }
-        .hint-result {
-            color: #aef;
-            font-size: 14px;
-        }
-    </style>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <meta name="color-scheme" content="light">
+    <title>FreeCell</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%E2%99%A0%EF%B8%8F%3C/text%3E%3C/svg%3E">
+    <link rel="stylesheet" href="css/app.css">
 </head>
 <body>
-    <div id="app">
-        <div class="toolbar">
-            <button id="new-game-btn" disabled>New Game</button>
-            <button id="reset-btn" disabled>Reset</button>
-            <button id="undo-btn" disabled>Undo</button>
-            <button id="redo-btn" disabled>Redo</button>
-            <button id="hint-btn">Hint</button>
-            <span id="status-msg">Loading...</span>
+<div id="app">
+    <header id="topbar">
+        <div class="titlebar">
+            <div class="brand">
+                <span class="brand-suits" aria-hidden="true"><i>&spades;</i><i>&hearts;</i><i>&diams;</i><i>&clubs;</i></span>
+                <span class="brand-name">FreeCell</span>
+            </div>
+            <nav id="menubar" aria-label="Main menu"></nav>
         </div>
-        <game-board></game-board>
-    </div>
-    <win-notification></win-notification>
+        <div id="toolbar" role="toolbar" aria-label="Game actions"></div>
+    </header>
 
-    <!-- Load state first, then components, then app entry -->
-    <script type="module" src="../js/state/gameState.js"></script>
-    <script type="module" src="../js/state/selectionState.js"></script>
-    <script type="module" src="../js/components/Card.js"></script>
-    <script type="module" src="../js/components/TableauColumn.js"></script>
-    <script type="module" src="../js/components/FreeCell.js"></script>
-    <script type="module" src="../js/components/Foundation.js"></script>
-    <script type="module" src="../js/components/WinNotification.js"></script>
-    <script type="module" src="../js/components/Board.js"></script>
-    <script type="module" src="../js/app.js"></script>
+    <main id="board-host">
+        <div id="table" tabindex="0" role="application"
+             aria-label="FreeCell table. Use the arrow keys to move the cursor, Enter to pick up or drop, Escape to cancel."></div>
+    </main>
+
+    <footer id="statusbar">
+        <span class="chip" id="chip-game">Game #&mdash;</span>
+        <span class="chip" id="chip-moves">Moves 0</span>
+        <span class="chip" id="chip-time">0:00</span>
+        <span class="msg" id="status-msg" role="status" data-kind="info">Loading&hellip;</span>
+        <span class="rotate-hint" aria-hidden="true">Rotate for a larger table</span>
+        <span class="hints" aria-hidden="true">F2 new &middot; F3 restart &middot; Ctrl+Z undo &middot; H hint &middot; ? help</span>
+    </footer>
+</div>
+
+<div id="live" class="sr-only" aria-live="polite"></div>
+
+<dialog id="dlg-win" class="dialog" aria-labelledby="win-title">
+    <div class="dialog-body">
+        <h2 id="win-title">You win!</h2>
+        <p id="win-stats"></p>
+        <div class="dialog-actions">
+            <button type="button" id="win-new" class="btn primary">New game</button>
+            <button type="button" id="win-close" class="btn">Close</button>
+        </div>
+    </div>
+</dialog>
+
+<dialog id="dlg-select" class="dialog" aria-labelledby="select-title">
+    <div class="dialog-body">
+        <h2 id="select-title">Select game</h2>
+        <p class="muted">Every deal has a number. Enter one to replay exactly the same cards.</p>
+        <label class="field">
+            <span>Game number</span>
+            <input id="select-input" type="number" min="1" max="1000000" inputmode="numeric" value="1">
+        </label>
+        <div class="dialog-actions">
+            <button type="button" id="select-play" class="btn primary">Play</button>
+            <button type="button" id="select-random" class="btn">Random</button>
+            <button type="button" class="btn" data-close>Cancel</button>
+        </div>
+    </div>
+</dialog>
+
+<dialog id="dlg-stats" class="dialog" aria-labelledby="stats-title">
+    <div class="dialog-body">
+        <h2 id="stats-title">Statistics</h2>
+        <div id="stats-body"></div>
+        <div class="dialog-actions"><button type="button" class="btn" data-close>Close</button></div>
+    </div>
+</dialog>
+
+<dialog id="dlg-help" class="dialog" aria-labelledby="help-title">
+    <div class="dialog-body">
+        <h2 id="help-title">How to play</h2>
+        <div id="help-body"></div>
+        <div class="dialog-actions"><button type="button" class="btn" data-close>Close</button></div>
+    </div>
+</dialog>
+
+<script type="module" src="js/app.js"></script>
 </body>
 </html>

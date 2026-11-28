@@ -1,0 +1,386 @@
+/**
+ * Window chrome: menu bar, toolbar, status bar and dialogs.
+ *
+ * Modelled on Windows FreeCell: a small menu bar, a row of action buttons,
+ * and a status bar that always shows the game number, the move count and the
+ * elapsed time.
+ */
+
+const TIME_ZERO = '0:00';
+
+function formatTime(ms) {
+  const total = Math.max(0, Math.floor(ms / 1000));
+  const minutes = Math.floor(total / 60);
+  const seconds = total % 60;
+  return `${minutes}:${String(seconds).padStart(2, '0')}`;
+}
+
+function debounce(fn, wait) {
+  let timer;
+  return (...args) => {
+    clearTimeout(timer);
+    timer = setTimeout(() => fn(...args), wait);
+  };
+}
+
+export class Chrome {
+  constructor({ store, board, sound }) {
+    this.store = store;
+    this.board = board;
+    this.sound = sound;
+    this.menus = [];
+    this.messageTimer = null;
+  }
+
+  mount() {
+    this.gameChip = document.getElementById('chip-game');
+    this.movesChip = document.getElementById('chip-moves');
+    this.timeChip = document.getElementById('chip-time');
+    this.statusMsg = document.getElementById('status-msg');
+    this.toolbar = document.getElementById('toolbar');
+    this.menubar = document.getElementById('menubar');
+
+    this.buildMenus();
+    this.buildToolbar();
+    this.bindDialogs();
+
+    document.addEventListener('click', (e) => {
+      if (!e.target.closest?.('.menu')) this.closeMenus();
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') this.closeMenus();
+    });
+
+    this.timer = setInterval(() => this.renderTime(), 500);
+    this.renderTime();
+    this.setMessage('Dealing a new game…');
+  }
+
+  // ------------------------------------------------------------------- menus
+
+  menu(label, items) {
+    const wrap = document.createElement('div');
+    wrap.className = 'menu';
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'menu-button';
+    button.textContent = label;
+    button.setAttribute('aria-haspopup', 'true');
+    button.setAttribute('aria-expanded', 'false');
+    const list = document.createElement('div');
+    list.className = 'menu-list';
+    list.setAttribute('role', 'menu');
+
+    const close = () => {
+      wrap.classList.remove('open');
+      button.setAttribute('aria-expanded', 'false');
+    };
+    this.menus.push({ wrap, close });
+
+    for (const item of items) {
+      if (item.separator) {
+        const sep = document.createElement('div');
+        sep.className = 'menu-sep';
+        list.append(sep);
+        continue;
+      }
+      const entry = document.createElement('button');
+      entry.type = 'button';
+      entry.className = 'menu-item';
+      entry.setAttribute('role', 'menuitem');
+      entry.innerHTML = `<span class="check">${item.checked ? '\u2713' : ''}</span><span class="label">${item.label}</span>${item.hint ? `<span class="hint">${item.hint}</span>` : ''}`;
+      entry.addEventListener('click', () => {
+        if (item.keepOpen) {
+          item.action();
+          this.refreshMenus();
+          return;
+        }
+        close();
+        item.action();
+      });
+      list.append(entry);
+    }
+
+    button.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const open = wrap.classList.contains('open');
+      this.closeMenus();
+      if (!open) {
+        wrap.classList.add('open');
+        button.setAttribute('aria-expanded', 'true');
+      }
+    });
+
+    wrap.append(button, list);
+    this.menubar.append(wrap);
+    return wrap;
+  }
+
+  closeMenus() {
+    for (const menu of this.menus) menu.close();
+  }
+
+  buildMenus() {
+    const s = this.store.settings;
+    this.menu('Game', [
+      { label: 'New game', hint: 'F2', action: () => this.store.deal() },
+      { label: 'Restart this deal', hint: 'F3', action: () => this.store.restart() },
+      { label: 'Select game…', action: () => this.openDialog('dlg-select') },
+      { separator: true },
+      { label: 'Undo', hint: 'Ctrl+Z', action: () => this.store.undo() },
+      { label: 'Redo', hint: 'Ctrl+Y', action: () => this.store.redo() },
+      { separator: true },
+      { label: 'Statistics…', action: () => this.openStats() },
+    ]);
+    this.menu('Options', [
+      {
+        label: 'Auto-play safe cards',
+        checked: s.autoPlay,
+        keepOpen: true,
+        action: () => this.store.toggleSetting('autoPlay'),
+        key: 'autoPlay',
+      },
+      {
+        label: 'Animations',
+        checked: s.animations,
+        keepOpen: true,
+        action: () => this.store.toggleSetting('animations'),
+        key: 'animations',
+      },
+      {
+        label: 'Sounds',
+        checked: s.sounds,
+        keepOpen: true,
+        action: () => this.playTestSound(),
+        key: 'sounds',
+      },
+      {
+        label: 'High contrast',
+        checked: s.highContrast,
+        keepOpen: true,
+        action: () => this.store.toggleSetting('highContrast'),
+        key: 'highContrast',
+      },
+    ]);
+    this.menu('Help', [
+      { label: 'How to play', action: () => this.openDialog('dlg-help') },
+      { label: 'Keyboard shortcuts', hint: '?', action: () => this.openHelp('keys') },
+      { label: 'About FreeCell', action: () => this.openHelp('about') },
+    ]);
+  }
+
+  refreshMenus() {
+    for (const menu of this.menus) menu.close();
+    this.menubar.innerHTML = '';
+    this.menus = [];
+    this.buildMenus();
+  }
+
+  playTestSound() {
+    const enabled = this.store.toggleSetting('sounds');
+    if (enabled) this.sound?.play('place');
+  }
+
+  // ----------------------------------------------------------------- toolbar
+
+  buildToolbar() {
+    this.toolbar.innerHTML = '';
+    const make = (label, key, action, className = 'btn') => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = className;
+      b.dataset.action = action;
+      b.innerHTML = `${label}${key ? `<kbd>${key}</kbd>` : ''}`;
+      b.addEventListener('click', () => this.runAction(action));
+      this.toolbar.append(b);
+      return b;
+    };
+    this.buttons = {
+      deal: make('New game', 'F2', 'deal'),
+      restart: make('Restart', 'F3', 'restart'),
+      undo: make('Undo', 'Ctrl+Z', 'undo'),
+      redo: make('Redo', 'Ctrl+Y', 'redo'),
+      hint: make('Hint', 'H', 'hint'),
+    };
+    const auto = document.createElement('button');
+    auto.type = 'button';
+    auto.className = 'btn toggle';
+    auto.dataset.action = 'autoplay';
+    auto.setAttribute('aria-pressed', String(this.store.settings.autoPlay));
+    auto.innerHTML = `<span class="dot"></span>Auto-play`;
+    auto.addEventListener('click', () => {
+      this.store.toggleSetting('autoPlay');
+      this.syncSettings();
+    });
+    this.toolbar.append(auto);
+    this.autoButton = auto;
+    this.syncSettings();
+  }
+
+  syncSettings() {
+    const s = this.store.settings;
+    document.body.classList.toggle('high-contrast', s.highContrast);
+    if (this.autoButton) this.autoButton.setAttribute('aria-pressed', String(s.autoPlay));
+  }
+
+  runAction(action) {
+    if (action === 'hint') return this.store.hint();
+    return this.store[action]?.();
+  }
+
+  // ------------------------------------------------------------------ status
+
+  update(state) {
+    if (!state) return;
+    this.gameChip.textContent = `Game #${state.gameNumber || '—'}`;
+    document.title = state.gameNumber ? `FreeCell — Game #${state.gameNumber}` : 'FreeCell';
+    this.movesChip.textContent = `Moves ${state.moveCount ?? 0}`;
+    if (this.buttons) {
+      this.buttons.undo.disabled = !state.canUndo;
+      this.buttons.redo.disabled = !state.canRedo;
+      this.buttons.hint.disabled = Boolean(state.win);
+    }
+  }
+
+  renderTime() {
+    if (!this.timeChip) return;
+    this.timeChip.textContent = formatTime(this.store.elapsedMs());
+  }
+
+  setMessage(text, kind = 'info', timeout = 0) {
+    if (!this.statusMsg) return;
+    clearTimeout(this.messageTimer);
+    this.statusMsg.textContent = text;
+    this.statusMsg.dataset.kind = kind;
+    if (timeout) {
+      this.messageTimer = setTimeout(() => {
+        this.statusMsg.textContent = 'Ready';
+        this.statusMsg.dataset.kind = 'info';
+      }, timeout);
+    }
+  }
+
+  flash(text, kind = 'info') {
+    this.setMessage(text, kind, 2400);
+  }
+
+  shake() {
+    const boardHost = document.getElementById('board-host');
+    boardHost.classList.remove('shake');
+    void boardHost.offsetWidth;
+    boardHost.classList.add('shake');
+    setTimeout(() => boardHost.classList.remove('shake'), 420);
+  }
+
+  // ----------------------------------------------------------------- dialogs
+
+  bindDialogs() {
+    this.dlgWin = document.getElementById('dlg-win');
+    this.dlgSelect = document.getElementById('dlg-select');
+    this.dlgStats = document.getElementById('dlg-stats');
+    this.dlgHelp = document.getElementById('dlg-help');
+
+    document.getElementById('win-new')?.addEventListener('click', () => {
+      this.dlgWin.close();
+      this.store.deal();
+    });
+    document.getElementById('win-close')?.addEventListener('click', () => this.dlgWin.close());
+
+    document.getElementById('select-play')?.addEventListener('click', () => {
+      const raw = document.getElementById('select-input').value.trim();
+      const number = Number.parseInt(raw, 10);
+      this.dlgSelect.close();
+      if (Number.isFinite(number) && number > 0) this.store.deal(number);
+    });
+    document.getElementById('select-random')?.addEventListener('click', () => {
+      this.dlgSelect.close();
+      this.store.deal();
+    });
+    this.dlgSelect?.addEventListener('show', () => {
+      document.getElementById('select-input').value = String(this.store.state?.gameNumber || '');
+    });
+    for (const dialog of [this.dlgWin, this.dlgSelect, this.dlgStats, this.dlgHelp]) {
+      dialog?.addEventListener('click', (e) => {
+        if (e.target === dialog) dialog.close();
+      });
+    }
+    document.querySelectorAll('[data-close]').forEach((button) => {
+      button.addEventListener('click', () => button.closest('dialog')?.close());
+    });
+  }
+
+  openDialog(id) {
+    const dialog = document.getElementById(id);
+    if (!dialog) return;
+    if (typeof dialog.showModal === 'function') dialog.showModal();
+    else dialog.setAttribute('open', '');
+    if (dialog === this.dlgSelect) {
+      const input = document.getElementById('select-input');
+      input.value = String(this.store.state?.gameNumber || '');
+      input.select();
+    }
+  }
+
+  openStats() {
+    const s = this.store.stats;
+    const rate = s.played ? Math.round((s.won / s.played) * 100) : 0;
+    const body = document.getElementById('stats-body');
+    if (body) {
+      body.innerHTML = `
+        <dl class="stats">
+          <div><dt>Games played</dt><dd>${s.played}</dd></div>
+          <div><dt>Games won</dt><dd>${s.won}</dd></div>
+          <div><dt>Win rate</dt><dd>${rate}%</dd></div>
+          <div><dt>Current streak</dt><dd>${s.streak}</dd></div>
+          <div><dt>Best streak</dt><dd>${s.bestStreak}</dd></div>
+        </dl>
+        <p class="muted">Statistics are stored locally in this browser.</p>`;
+    }
+    this.openDialog('dlg-stats');
+  }
+
+  openHelp(section = 'keys') {
+    const body = document.getElementById('help-body');
+    if (!body) return this.openDialog('dlg-help');
+    if (section === 'about') {
+      body.innerHTML = `
+        <p><strong>FreeCell</strong> — the classic 52-card patience game, in the browser.</p>
+        <p class="muted">FastAPI rules engine, vanilla JavaScript table, no build step and no
+        external assets. Every deal is reproducible from its game number.</p>`;
+    } else {
+      body.innerHTML = `
+        <table class="shortcuts">
+          <tr><th>F2</th><td>New game</td></tr>
+          <tr><th>F3</th><td>Restart this deal</td></tr>
+          <tr><th>Ctrl+Z</th><td>Undo (one full action, auto-play included)</td></tr>
+          <tr><th>Ctrl+Y / Ctrl+Shift+Z</th><td>Redo</td></tr>
+          <tr><th>H</th><td>Hint: highlight a recommended move</td></tr>
+          <tr><th>Arrows</th><td>Move the focus cursor</td></tr>
+          <tr><th>Enter / Space</th><td>Pick up, or drop on the focused pile</td></tr>
+          <tr><th>1–8</th><td>Focus a tableau column</td></tr>
+          <tr><th>A–D</th><td>Focus a free cell</td></tr>
+          <tr><th>Esc</th><td>Cancel the current selection</td></tr>
+          <tr><th>?</th><td>This help</td></tr>
+        </table>
+        <p class="muted">Mouse: click a card then click a destination, double-click to send a
+        card home, or drag a stack. A right-click sends a card to a free cell.</p>`;
+    }
+    this.openDialog('dlg-help');
+  }
+
+  showWin({ stats, elapsedMs }) {
+    const body = document.getElementById('win-stats');
+    if (body) {
+      const minutes = Math.max(1, Math.round(elapsedMs / 60000));
+      const moves = this.store.state?.moveCount ?? 0;
+      body.innerHTML = `Game <strong>#${this.store.state?.gameNumber ?? '—'}</strong> solved in
+        <strong>${moves} move${moves === 1 ? '' : 's'}</strong> and about
+        <strong>${minutes} minute${minutes === 1 ? '' : 's'}</strong>.<br>
+        <span class="muted">Won ${stats.won} of ${stats.played} games.</span>`;
+    }
+    this.openDialog('dlg-win');
+    this.setMessage('You win!', 'win');
+  }
+}
+
+export { formatTime, debounce };

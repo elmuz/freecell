@@ -1,0 +1,475 @@
+#!/usr/bin/env python3
+"""Browser-based visual + interaction check for the FreeCell UI.
+
+This is *not* a unit test. It boots the real app in headless Chromium, measures
+real layout geometry, drives real mouse/keyboard input, and saves screenshots
+so a human (or an agent) can look at the result.
+
+Why it exists
+-------------
+The old frontend tests only grepped source files. That cannot catch the class
+of bugs that actually hurt this project: cards rendered off-screen, columns
+overlapping, drag-and-drop that silently does nothing, animations that never
+run. This script can.
+
+Usage
+-----
+    uv run --with playwright python scripts/visual_check.py
+    uv run --with playwright python scripts/visual_check.py --url http://localhost:8000
+    uv run --with playwright python scripts/visual_check.py --out .artifacts/ux
+
+Exit code is 0 only if every *hard* assertion passes. Aesthetic review is still
+a human job: open the PNGs in the output directory.
+
+Requires a Chromium binary. Resolution order:
+    1. $CHROMIUM_PATH
+    2. `playwright install chromium` cache
+    3. chromium / chromium-browser / google-chrome on $PATH
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import time
+import urllib.request
+from dataclasses import dataclass, field
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+
+JS_GEOMETRY = """
+() => {
+  const rect = (el) => {
+    const r = el.getBoundingClientRect();
+    return { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height) };
+  };
+  const table = document.getElementById('table');
+  const piles = [...table.querySelectorAll('.pile')];
+  const byType = (type) => piles.filter((p) => p.dataset.type === type)
+    .sort((a, b) => Number(a.dataset.index) - Number(b.dataset.index));
+  const cardsIn = (pile) => [...pile.querySelectorAll('.card')];
+  const cards = piles.flatMap(cardsIn);
+  const columns = byType('tableau').map((p) => {
+    const own = cardsIn(p).map(rect);
+    return {
+      ...rect(p),
+      n: own.length,
+      cardLeft: own.length ? Math.min(...own.map((r) => r.x)) : null,
+      cardRight: own.length ? Math.max(...own.map((r) => r.x + r.w)) : null,
+      cardTop: own.length ? Math.min(...own.map((r) => r.y)) : null,
+      cardBottom: own.length ? Math.max(...own.map((r) => r.y + r.h)) : null,
+    };
+  });
+  return {
+    viewport: [innerWidth, innerHeight],
+    scroll: [document.documentElement.scrollWidth, document.documentElement.scrollHeight],
+    cards: cards.map(rect),
+    columns,
+    freeCells: byType('freecell').map(rect),
+    foundations: byType('foundation').map(rect),
+    selectedCount: table.querySelectorAll('.card.selected').length,
+    legalCount: table.querySelectorAll('.pile.legal').length,
+    cardCount: cards.length,
+    svgCount: table.querySelectorAll('.card svg').length,
+    cardW: cards.length ? Math.round(cards[0].getBoundingClientRect().width) : 0,
+    cardH: cards.length ? Math.round(cards[0].getBoundingClientRect().height) : 0,
+    animations: document.getAnimations().length,
+  };
+}
+"""
+
+JS_LEGAL_PILES = """
+() => [...document.querySelectorAll('#table .pile.legal')].map((p) => ({
+  type: p.dataset.type, index: Number(p.dataset.index),
+}))
+"""
+
+JS_PILE_CENTRE = """
+(pile) => {
+  const el = document.querySelector(`#table .pile[data-type="${pile.type}"][data-index="${pile.index}"]`);
+  if (!el) return null;
+  const r = el.getBoundingClientRect();
+  return [r.x + r.width / 2, r.y + Math.min(22, r.height / 2)];
+}
+"""
+
+
+@dataclass
+class Report:
+    checks: list[tuple[str, bool, str]] = field(default_factory=list)
+    shots: list[Path] = field(default_factory=list)
+
+    def check(self, name: str, ok: bool, detail: str = "") -> bool:
+        self.checks.append((name, bool(ok), detail))
+        print(f"  [{'PASS' if ok else 'FAIL'}] {name}{' — ' + detail if detail else ''}")
+        return ok
+
+    def failed(self) -> list[tuple[str, bool, str]]:
+        return [c for c in self.checks if not c[1]]
+
+
+def free_port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return int(s.getsockname()[1])
+
+
+def api_state(base: str) -> dict:
+    with urllib.request.urlopen(base + "/api/state", timeout=5) as resp:
+        return json.load(resp)
+
+
+def shape(state: dict) -> tuple:
+    return (
+        tuple(len(c) for c in state["tableau"]),
+        tuple(len(c) for c in state["foundations"]),
+        sum(1 for c in state["freeCells"] if c),
+    )
+
+
+def layout_shape(state: dict) -> tuple:
+    return (
+        state.get("gameNumber"),
+        tuple(tuple(c["id"] for c in col) for col in state["tableau"]),
+    )
+
+
+def locate_chromium() -> str | None:
+    env = os.environ.get("CHROMIUM_PATH")
+    if env and Path(env).exists():
+        return env
+    for name in ("chromium", "chromium-browser", "google-chrome", "google-chrome-stable"):
+        found = shutil.which(name)
+        if found:
+            return found
+    cache = Path.home() / ".cache" / "ms-playwright"
+    if cache.exists():
+        for p in sorted(cache.glob("chromium-*/chrome-linux*/chrome")):
+            return str(p)
+    return None
+
+
+def start_server() -> tuple[subprocess.Popen, str]:
+    port = free_port()
+    base = f"http://127.0.0.1:{port}"
+    proc = subprocess.Popen(
+        ["uv", "run", "uvicorn", "main:app", "--port", str(port), "--log-level", "warning"],
+        cwd=ROOT,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    for _ in range(100):
+        try:
+            urllib.request.urlopen(base + "/", timeout=0.5).read(1)
+            return proc, base
+        except Exception:
+            if proc.poll() is not None:
+                raise SystemExit("uvicorn exited before the app became reachable")
+            time.sleep(0.1)
+    proc.terminate()
+    raise SystemExit("timed out waiting for uvicorn")
+
+
+def settle(page, timeout: int = 3000) -> None:
+    """Wait until CSS/WAAPI card animations have finished.
+
+    Hit-testing follows transforms, so clicking a card mid-animation can land
+    on a neighbour. Real users can too; the app blocks input during the deal
+    animation, and the harness waits for it to end.
+    """
+    try:
+        page.wait_for_function(
+            "() => document.getAnimations().length === 0 "
+            "&& !document.getElementById('table').classList.contains('animating')",
+            timeout=timeout,
+        )
+    except Exception:
+        pass
+    page.wait_for_timeout(60)
+
+
+def card_point(page, column: int, from_bottom: int = 0):
+    """Viewport point inside the visible strip of a tableau card."""
+    return page.evaluate(
+        """([col, fromBottom]) => {
+          const pile = document.querySelector(`#table .pile[data-type="tableau"][data-index="${col}"]`);
+          if (!pile) return null;
+          const cards = [...pile.querySelectorAll('.card')];
+          const target = cards[cards.length - 1 - fromBottom];
+          if (!target) return null;
+          const r = target.getBoundingClientRect();
+          return [r.x + r.width * 0.35, r.y + Math.min(7, r.height / 2)];
+        }""",
+        [column, from_bottom],
+    )
+
+
+def find_legal_click_move(page):
+    """Select cards until one exposes a legal destination; return the pair.
+
+    Deliberately done through the UI (click + inspect `.pile.legal`) so the
+    check exercises the same code path a player does.
+    """
+    for col in range(8):
+        point = card_point(page, col)
+        if not point:
+            continue
+        page.mouse.click(*point)
+        page.wait_for_timeout(120)
+        legal = page.evaluate(JS_LEGAL_PILES)
+        if legal:
+            dest = page.evaluate(JS_PILE_CENTRE, legal[0])
+            return {"source": point, "dest": dest, "target": legal[0], "column": col}
+        page.keyboard.press("Escape")
+        page.wait_for_timeout(60)
+    return None
+
+
+def audit_layout(report: Report, geo: dict, label: str) -> None:
+    vw, vh = geo["viewport"]
+    report.check(
+        f"{label}: no page overflow",
+        geo["scroll"][0] <= vw and geo["scroll"][1] <= vh,
+        f"scroll={geo['scroll']} viewport={geo['viewport']}",
+    )
+    off = [c for c in geo["cards"] if c["x"] < 0 or c["y"] < 0 or c["x"] + c["w"] > vw or c["y"] + c["h"] > vh]
+    report.check(f"{label}: all cards fully inside viewport", not off, f"{len(off)} clipped")
+    cols = [c for c in geo["columns"] if c["cardLeft"] is not None]
+    overlaps = sum(1 for a, b in zip(cols, cols[1:]) if a["cardRight"] > b["cardLeft"] + 1)
+    report.check(f"{label}: no column overlap", overlaps == 0, f"{overlaps} pair(s)")
+    report.check(f"{label}: 52 cards rendered", geo["cardCount"] == 52, f"got {geo['cardCount']}")
+    report.check(f"{label}: every card has a vector face", geo["svgCount"] == 52, f"{geo['svgCount']} svg")
+    tall = max((c["n"] for c in geo["columns"]), default=0)
+    report.check(
+        f"{label}: cards are legible (>= 40px wide)",
+        geo["cardW"] >= 40,
+        f"card {geo['cardW']}x{geo['cardH']}px, tallest column {tall}",
+    )
+
+
+def run(args: argparse.Namespace) -> int:
+    from playwright.sync_api import sync_playwright
+
+    outdir = Path(args.out)
+    outdir.mkdir(parents=True, exist_ok=True)
+    proc, base = (None, args.url)
+    if not args.url:
+        proc, base = start_server()
+    print(f"serving {base}")
+
+    exe = locate_chromium()
+    report = Report()
+    viewports = []
+    for spec in args.viewports.split(","):
+        spec = spec.strip()
+        if not spec:
+            continue
+        width, _, height = spec.partition("x")
+        viewports.append((int(width), int(height)))
+    if not viewports:
+        viewports = [(args.width, args.height)]
+
+    try:
+        with sync_playwright() as p:
+            browser = p.chromium.launch(executable_path=exe, headless=True, args=["--no-sandbox"])
+            console_errors: list[str] = []
+
+            # ---- 1. layout across viewports ----
+            print("\nlayout:")
+            geo = None
+            for width, height in viewports:
+                page = browser.new_page(viewport={"width": width, "height": height})
+                page.on(
+                    "console", lambda m: console_errors.append(f"{m.type}: {m.text}") if m.type == "error" else None
+                )
+                page.on("pageerror", lambda e: console_errors.append(f"pageerror: {e}"))
+                page.goto(base, wait_until="networkidle")
+                page.wait_for_timeout(args.settle)
+                geo = page.evaluate(JS_GEOMETRY)
+                audit_layout(report, geo, f"{width}x{height}")
+                if (width, height) == viewports[-1]:
+                    path = outdir / f"01-layout-{width}x{height}.png"
+                    page.screenshot(path=str(path))
+                    report.shots.append(path)
+                else:
+                    path = outdir / f"01-layout-{width}x{height}.png"
+                    page.screenshot(path=str(path))
+                    report.shots.append(path)
+                page.close()
+
+            # ---- 2. interactions (default viewport) ----
+            page = browser.new_page(viewport={"width": args.width, "height": args.height})
+            page.on("console", lambda m: console_errors.append(f"{m.type}: {m.text}") if m.type == "error" else None)
+            page.on("pageerror", lambda e: console_errors.append(f"pageerror: {e}"))
+            page.goto(base, wait_until="networkidle")
+            page.wait_for_timeout(args.settle)
+            page.evaluate("() => window.freecell.store.deal(12345)")
+            settle(page)
+
+            def shot(name: str) -> None:
+                path = outdir / f"{name}.png"
+                page.screenshot(path=str(path))
+                report.shots.append(path)
+
+            shot("02-initial")
+
+            print("\nselection + click-to-move:")
+            found = find_legal_click_move(page)
+            report.check("clicking a card selects it and marks legal targets", bool(found))
+            shot("03-selected")
+            if found:
+                before = shape(api_state(base))
+                page.mouse.click(*found["dest"])
+                page.wait_for_timeout(500)
+                moved = shape(api_state(base)) != before
+                report.check("click source then click destination moves the card", moved)
+                shot("04-click-move")
+                if moved:
+                    page.keyboard.press("Control+z")
+                    page.wait_for_timeout(400)
+                    report.check("Ctrl+Z undoes the click-move", shape(api_state(base)) == before)
+
+            print("\nkeyboard:")
+            before = layout_shape(api_state(base))
+            page.keyboard.press("F2")
+            page.wait_for_timeout(700)
+            settle(page)
+            report.check("F2 deals a new game", layout_shape(api_state(base)) != before)
+            before = layout_shape(api_state(base))
+            page.keyboard.press("F3")
+            page.wait_for_timeout(700)
+            settle(page)
+            report.check("F3 restarts the same deal", layout_shape(api_state(base)) == before)
+            shot("05-after-keys")
+
+            print("\nkeyboard-only play:")
+            page.evaluate("() => window.freecell.store.deal(5150)")
+            settle(page)
+            before = shape(api_state(base))
+            page.keyboard.press("1")  # focus column 1
+            page.keyboard.press("Enter")  # select its top card
+            selected = page.evaluate("() => document.querySelectorAll('#table .card.selected').length")
+            report.check("keyboard selects a card", selected > 0)
+            page.keyboard.press("Enter")  # second Enter: smart move
+            page.wait_for_timeout(600)
+            settle(page)
+            report.check("keyboard moves a card", shape(api_state(base)) != before)
+            page.keyboard.press("Escape")
+            report.check(
+                "Escape clears the selection",
+                page.evaluate("() => document.querySelectorAll('#table .card.selected').length") == 0,
+            )
+
+            print("\nhint:")
+            page.keyboard.press("h")
+            page.wait_for_timeout(400)
+            hint_cards = page.evaluate("() => document.querySelectorAll('#table .card.hinted').length")
+            report.check("H highlights a concrete move", hint_cards > 0, f"{hint_cards} card(s)")
+            shot("06-hint")
+
+            print("\ndouble-click:")
+            page.evaluate("() => window.freecell.store.deal(777)")
+            settle(page)
+            before = shape(api_state(base))
+            point = card_point(page, 0)
+            if point:
+                page.mouse.dblclick(*point)
+                page.wait_for_timeout(700)
+                report.check("double-click moves a card", shape(api_state(base)) != before)
+            shot("07-dblclick")
+
+            print("\ndrag:")
+            page.evaluate("() => window.freecell.store.deal(2024)")
+            settle(page)
+            found = find_legal_click_move(page)
+            if found:
+                page.keyboard.press("Escape")
+                page.wait_for_timeout(100)
+                before = shape(api_state(base))
+                src = found["source"]
+                dst = found["dest"]
+                page.mouse.move(*src)
+                page.mouse.down()
+                page.wait_for_timeout(60)
+                steps = 14
+                for i in range(1, steps + 1):
+                    page.mouse.move(
+                        src[0] + (dst[0] - src[0]) * i / steps,
+                        src[1] + (dst[1] - src[1]) * i / steps,
+                    )
+                    page.wait_for_timeout(20)
+                    if i == steps // 2:
+                        lifted = page.evaluate(
+                            "() => document.querySelectorAll('#table .drag-layer.visible .card').length"
+                        )
+                        report.check("drag lifts the card(s) into a floating layer", lifted > 0, f"{lifted} lifted")
+                        shot("08-dragging")
+                page.mouse.up()
+                page.wait_for_timeout(600)
+                report.check(
+                    "pointer drag moves the card",
+                    shape(api_state(base)) != before,
+                    f"{before} -> {shape(api_state(base))}",
+                )
+                shot("09-after-drag")
+            else:
+                report.check("drag scenario available", False)
+
+            print("\nresume after reload:")
+            page.evaluate("() => window.freecell.store.deal(4242)")
+            settle(page)
+            saved = layout_shape(api_state(base))
+            page.reload(wait_until="networkidle")
+            settle(page)
+            restored = layout_shape(api_state(base))
+            report.check("reload resumes the saved position", restored == saved, str(restored[0]))
+            shot("10-resumed")
+
+            print("\nanimation:")
+            page.evaluate("() => window.freecell.store.deal(31337)")
+            settle(page)
+            before = shape(api_state(base))
+            point = card_point(page, 0)
+            if point:
+                page.mouse.dblclick(*point)
+                anims = 0
+                for _ in range(12):
+                    page.wait_for_timeout(25)
+                    anims = max(anims, page.evaluate("() => document.getAnimations().length"))
+                report.check("a move animates (cards in flight)", anims > 0, f"max {anims} animation(s)")
+            shot("11-final")
+
+            print("\nconsole:")
+            hard = [e for e in console_errors if "favicon" not in e and "404" not in e]
+            report.check("no JS console errors", not hard, "; ".join(hard[:3]))
+
+            browser.close()
+    finally:
+        if proc:
+            proc.terminate()
+            proc.wait(timeout=10)
+
+    print(f"\n{len(report.shots)} screenshot(s) in {outdir}")
+    print(json.dumps({"checks": len(report.checks), "failed": len(report.failed())}, indent=1))
+    return 1 if report.failed() else 0
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--url", help="check an already-running server instead of booting one")
+    ap.add_argument("--out", default=str(ROOT / ".artifacts" / "ux"))
+    ap.add_argument("--width", type=int, default=1440)
+    ap.add_argument("--height", type=int, default=900)
+    ap.add_argument("--viewports", default="1280x720,1440x900,1920x1080,390x844")
+    ap.add_argument("--settle", type=int, default=700, help="ms to wait after load")
+    return run(ap.parse_args())
+
+
+if __name__ == "__main__":
+    sys.exit(main())

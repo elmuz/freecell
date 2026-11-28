@@ -22,6 +22,13 @@ repos:
         pass_filenames: false
         always_run: true
 
+      - id: node-tests
+        name: Frontend unit tests (node:test)
+        entry: node --test frontend/js/tests/*.test.js
+        language: system
+        files: ^frontend/js/(core|tests)/
+        pass_filenames: false
+
       - id: ty-check
         name: Type check with ty
         entry: uv run ty check

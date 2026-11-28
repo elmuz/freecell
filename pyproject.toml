@@ -46,3 +46,7 @@ ignore = ["E501"]
 
 [tool.ruff.lint.pydocstyle]
 convention = "google"
+
+[tool.ty.analysis]
+# Playwright is an optional, dev-only dependency of scripts/visual_check.py.
+allowed-unresolved-imports = ["playwright", "playwright.*"]
