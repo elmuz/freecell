@@ -159,8 +159,27 @@ card at a position it no longer occupies.
 | Layer | Tool | What it proves |
 | --- | --- | --- |
 | Engine | pytest (166) | rules, move log, atomic undo, hints, restore, analysis |
-| Pure JS | node:test (43) | rules mirror, pip geometry, layout fit, store behaviour |
-| Browser | `scripts/visual_check.py` (36) | real geometry at four viewports, click-to-move, drag, shortcuts, hint, reload/resume, animation |
+| Pure JS | node:test (55) | rules mirror, pip geometry, layout fit, store behaviour |
+| Browser | `scripts/visual_check.py` (53) | real geometry at four viewports, click-to-move, drag, shortcuts, hint, reload/resume, animation |
 
 The browser audit exists because the previous suite asserted on source text and
 passed while the board rendered 28 of 52 cards off-screen.
+
+## Runtime and deployment
+
+One process, one port, no storage. `main.py` mounts `frontend/` with
+`StaticFiles(directory="frontend")`, **relative to the working directory**, so
+the image runs with `WORKDIR /app` and the `frontend/` tree next to `main.py`.
+
+State that must not be duplicated:
+
+- the module-level `game = GameState()` — exactly one uvicorn worker, exactly
+  one replica;
+- the `asyncio.Lock` that serialises mutations — per process, so it protects
+  against concurrent requests and tabs, not against a second replica.
+
+The server persists nothing. Position, clock and statistics live in
+`localStorage` and are re-posted to `/api/restore` on load, which is why a
+container restart costs the undo history and nothing else.
+
+See [DEPLOYMENT.md](DEPLOYMENT.md) for tags, container stations and upgrades.

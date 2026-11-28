@@ -19,7 +19,11 @@ frontend/js/ui/             DOM layer: board (render/FLIP/drag), chrome (menus,
 frontend/js/app.js          Bootstrap: wires store events to rendering
 frontend/js/tests/          Frontend unit tests (node:test)
 scripts/visual_check.py     Headless Chromium geometry + interaction audit
-docs/                       ARCHITECTURE.md, UX-PLAN.md, index.md
+scripts/smoke-container.sh  Build, run and probe the container image
+Dockerfile                  python:3.13-slim + uv, one worker, read-only rootfs
+compose.yaml                Deployment for Docker Compose / Container Station
+.github/workflows/          ci.yml (checks) and image.yml (build + GHCR publish)
+docs/                       ARCHITECTURE.md, API.md, DEPLOYMENT.md, UX-PLAN.md, index.md
 ```
 
 ## Commands
@@ -31,6 +35,7 @@ make test                                # pytest + node:test
 make test-backend test-frontend          # individually
 make visual-check                        # browser audit, screenshots in .artifacts/
 make lint format type-check              # ruff, ruff format, ty
+make image smoke                         # docker build + container smoke test
 uv run pre-commit run --all-files
 ```
 
@@ -58,6 +63,12 @@ uv run pre-commit run --all-files
 10. **Tests that can see.** Anything about layout, drag or animation must be
     verifiable in a browser. `scripts/visual_check.py` is the gate; extend it
     rather than adding source-grep assertions.
+11. **One process, one replica.** `game` is a module-level singleton guarded by
+    a per-process lock, so the image runs `--workers 1` and must never be
+    scaled out or load balanced. Per-session state would be the prerequisite.
+12. **The container is the deployment.** Release images are built and published
+    by CI, never by hand; a release is `pyproject.toml` + tag `vX.Y.Z` matching
+    it. Pin the Python base by digest in both the Dockerfile and the workflow.
 
 ## What not to do
 
@@ -68,11 +79,17 @@ uv run pre-commit run --all-files
 - Do not add a build step, npm runtime dependency or framework.
 - Do not make the test suite depend on Playwright for the default `make test`;
   the browser audit is an explicit, optional target.
+- Do not add a second uvicorn worker, a replica count above 1, or a health
+  check that mutates the game (`/api/state` is the probe).
+- Do not add a bind mount, a volume or a server-side database: all persistence
+  is `localStorage` plus the client's `/api/restore`.
 - Do not commit `.artifacts/`.
 
 ## Reference
 
 - [README.md](README.md) — user-facing docs and controls
 - [docs/index.md](docs/index.md) — documentation index
-- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — design and data flow
-- [docs/UX-PLAN.md](docs/UX-PLAN.md) — the overhaul plan and its verification
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — design, data flow, runtime
+- [docs/API.md](docs/API.md) — endpoints and the move payload
+- [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) — image tags, container stations, upgrades
+- [docs/UX-PLAN.md](docs/UX-PLAN.md) — frontend decisions, browser audit, open ideas
