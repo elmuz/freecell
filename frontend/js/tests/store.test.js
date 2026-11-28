@@ -128,7 +128,9 @@ test('clicking the same card twice smart-moves it', async () => {
   store.clickCard(pile('tableau', 0), 1);
   const moves = fake.calls.filter((c) => c[0] === 'move');
   assert.equal(moves.length, 1);
-  assert.equal(moves[0][1].target_type, 'freecell');
+  // 8 of hearts can stack on the 9 of clubs, so no free cell is spent.
+  assert.equal(moves[0][1].target_type, 'tableau');
+  assert.equal(moves[0][1].target_idx, 1);
 });
 
 test('cards on a foundation are inert', async () => {

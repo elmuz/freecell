@@ -39,6 +39,7 @@ import sys
 import time
 import urllib.request
 from dataclasses import dataclass, field
+from math import hypot
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -410,7 +411,50 @@ def run(args: argparse.Namespace) -> int:
                         )
                         report.check("drag lifts the card(s) into a floating layer", lifted > 0, f"{lifted} lifted")
                         shot("08-dragging")
+                moving = page.evaluate(
+                    "() => { const d = window.freecell.board.drag; return d?.stack?.[0]?.id || null; }"
+                )
+                origin = page.evaluate(
+                    """(id) => {
+                      const el = document.querySelector(`#table .card[data-id="${id}"]`);
+                      const r = el.getBoundingClientRect();
+                      return [r.left + r.width / 2, r.top + r.height / 2];
+                    }""",
+                    moving,
+                )
+                target = page.evaluate(JS_PILE_CENTRE, found["target"])
                 page.mouse.up()
+                # Wait for the first animated frame and see where the card is.
+                start = page.evaluate(
+                    """async (id) => {
+                      const el = document.querySelector(`#table .card[data-id="${id}"]`);
+                      // Only WAAPI transform animations count; a CSS box-shadow
+                      // transition must not be mistaken for the card flight.
+                      const flights = () => (el ? el.getAnimations() : []).filter(
+                        (a) => (a.effect?.getKeyframes?.() || []).some((k) => k.transform),
+                      );
+                      const t0 = performance.now();
+                      while (performance.now() - t0 < 600) {
+                        if (flights().length) {
+                          const r = el.getBoundingClientRect();
+                          return [r.left + r.width / 2, r.top + r.height / 2];
+                        }
+                        await new Promise((resolve) => requestAnimationFrame(resolve));
+                      }
+                      return null;
+                    }""",
+                    moving,
+                )
+                if start and origin and target:
+                    to_target = hypot(start[0] - target[0], start[1] - target[1])
+                    to_origin = hypot(start[0] - origin[0], start[1] - origin[1])
+                    report.check(
+                        "drop animates from where the card was released",
+                        to_target < to_origin * 0.6,
+                        f"release->target {to_target:.0f}px vs release->origin {to_origin:.0f}px",
+                    )
+                else:
+                    report.check("drop animates from where the card was released", False, "no animated frame")
                 page.wait_for_timeout(600)
                 report.check(
                     "pointer drag moves the card",

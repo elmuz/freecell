@@ -39,6 +39,9 @@ export class Board {
     this.drag = null;
     this.focus = null;
     this.dealToken = 0;
+    // Rects captured when a drag is released: the FLIP animation must start
+    // where the player let go, not where the card was picked up.
+    this.dragRelease = null;
   }
 
   mount() {
@@ -231,9 +234,13 @@ export class Board {
   }
 
   flip(before) {
+    const release = this.dragRelease;
+    this.dragRelease = null;
     if (!this.store.settings.animations || reducedMotion()) return;
     for (const [id, el] of this.cardEls) {
-      const prev = before.get(id);
+      // A dropped card starts from the release point; everything else starts
+      // from wherever it was before this render.
+      const prev = release?.get(id) || before.get(id);
       if (!prev || !el.isConnected) continue;
       const now = el.getBoundingClientRect();
       const dx = prev.x - now.left;
@@ -278,7 +285,10 @@ export class Board {
             { transform: `translate(${dx}px, ${dy}px) rotate(${colIndex % 2 ? 4 : -4}deg)`, opacity: 0.4 },
             { transform: 'translate(0, 0) rotate(0deg)', opacity: 1 },
           ],
-          { duration: 380, delay: rowIndex * 55 + colIndex * 12, easing: 'cubic-bezier(.2,.8,.25,1)', fill: 'both' },
+          // fill: 'backwards' keeps the first frame during the stagger delay,
+          // but lets the animation detach once it ends. 'both' would leave 52
+          // finished animations attached to the cards after every deal.
+          { duration: 380, delay: rowIndex * 55 + colIndex * 12, easing: 'cubic-bezier(.2,.8,.25,1)', fill: 'backwards' },
         ));
       });
     });
@@ -441,13 +451,41 @@ export class Board {
     }
     const ok = target && drag.targets.some((t) => samePile(t, target));
     if (ok) {
-      this.finishDrag(false);
-      this.store.move(drag.pile, target, drag.numCards, drag.cardIndex);
+      this.dragRelease = this.releaseRects(drag);
+      this.finishDrag(false, { keepLifted: true });
+      this.store
+        .move(drag.pile, target, drag.numCards, drag.cardIndex)
+        .then((moved) => {
+          // The server disagreed (should not happen, the rules are mirrored):
+          // put the cards back rather than leaving them invisible.
+          if (!moved) this.cancelRelease();
+        });
     } else if (target) {
       this.snapBack(drag);
     } else {
       this.finishDrag(false);
     }
+  }
+
+  /** Card rects at the moment of release, in viewport coordinates. */
+  releaseRects(drag) {
+    const rects = new Map();
+    if (!drag?.stack) return rects;
+    // Drop the pickup tilt so the first animation frame lines up with the grid.
+    this.dragLayer.style.transform = `translate(${drag.tx || 0}px, ${drag.ty || 0}px)`;
+    const clones = [...this.dragLayer.children];
+    drag.stack.forEach((card, i) => {
+      const el = clones[i];
+      if (!el) return;
+      const r = el.getBoundingClientRect();
+      rects.set(card.id, { x: r.left, y: r.top });
+    });
+    return rects;
+  }
+
+  cancelRelease() {
+    this.dragRelease = null;
+    for (const el of this.cardEls.values()) el.classList.remove('lifting');
   }
 
   snapBack(drag) {
@@ -473,11 +511,14 @@ export class Board {
     }
   }
 
-  finishDrag(shaking) {
+  finishDrag(shaking, { keepLifted = false } = {}) {
     this.host.classList.remove('dragging');
     this.dragLayer.classList.remove('visible');
     this.dragLayer.innerHTML = '';
-    for (const el of this.cardEls.values()) el.classList.remove('lifting');
+    if (!keepLifted) {
+      for (const el of this.cardEls.values()) el.classList.remove('lifting');
+      this.dragRelease = null;
+    }
     for (const type of TYPES) this.pileEls[type].forEach((el) => el.classList.remove('drag-over', 'drag-bad'));
     if (shaking) {
       this.store.emit('invalid', {

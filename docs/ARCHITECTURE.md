@@ -119,7 +119,9 @@ click-to-move and drag coexist without the classic `mousedown`/`click` conflict.
 
 Selection lives in the store: clicking a card records `{pile, cardIndex,
 numCards}`; legal targets are derived with `legalTargets()`. Clicking the same
-card again triggers `smartTarget()` (foundation → free cell → best column).
+card again triggers `smartTarget()`: foundation, then the nearest column that
+accepts the card, then a free cell. Free cells are last because parking a card
+there spends a resource; moving it onto a pile is always preferable.
 
 ### Motion policy
 

@@ -231,7 +231,7 @@ Baseline → after, measured by `scripts/visual_check.py` at 1280×720, 1440×90
 | `F2` / `F3` | absent | new deal / restart same deal |
 | Hint (`H`) | text only | highlights the source card and target pile |
 | Reload | loses the game | resumes position and clock |
-| Animations | none | FLIP flights, deal animation, auto-play cascade |
+| Animations | none | FLIP flights from the release point, deal animation, auto-play cascade |
 | Test suite | 156 + 112 source-grep | 166 backend + 43 real unit tests + 38 browser checks |
 
 Deviations from the plan, deliberately:

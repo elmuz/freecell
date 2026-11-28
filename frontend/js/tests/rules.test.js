@@ -111,21 +111,48 @@ test('legalTargets lists every valid destination', () => {
   assert.equal(targets.filter((t) => t.type === 'tableau').length, 7);
 });
 
-test('smartTarget prefers foundation, then free cell, then best column', () => {
+test('smartTarget goes to the foundation first', () => {
   const state = emptyState();
   state.tableau[0] = [card('hearts', 'A')];
   assert.deepEqual(smartTarget(state, pile('tableau', 0), 1, 0), pile('foundation', 0));
+});
 
+test('smartTarget prefers a column over a free cell', () => {
+  const state = emptyState();
   state.foundations[0] = [card('hearts', 'A')];
   state.tableau[0] = [card('spades', 'K')];
-  // No foundation move; free cell comes before tableau.
-  assert.deepEqual(smartTarget(state, pile('tableau', 0), 1, 0), pile('freecell', 0));
+  state.tableau[2] = [card('diamonds', 'A')];
+  const target = smartTarget(state, pile('tableau', 0), 1, 0);
+  assert.equal(target.type, 'tableau');
+});
 
-  const state2 = emptyState();
-  state2.freeCells = [card('clubs', '2'), card('diamonds', '2'), card('clubs', '3'), card('diamonds', '3')];
-  state2.tableau[0] = [card('hearts', '7')];
-  state2.tableau[2] = [card('spades', '8')];
-  assert.deepEqual(smartTarget(state2, pile('tableau', 0), 1, 0), pile('tableau', 2));
+test('smartTarget picks the nearest accepting column, not the tidiest one', () => {
+  const state = emptyState();
+  state.tableau[3] = [card('hearts', '7')];
+  state.tableau[0] = [card('spades', '8')]; // legal, distance 3
+  state.tableau[4] = [card('clubs', '8')]; // legal, distance 1
+  for (const i of [1, 2, 5, 6, 7]) state.tableau[i] = [card('diamonds', '9')]; // illegal
+  assert.deepEqual(smartTarget(state, pile('tableau', 3), 1, 0), pile('tableau', 4));
+});
+
+test('smartTarget breaks an equal distance tie deterministically', () => {
+  const state = emptyState();
+  state.tableau[3] = [card('hearts', '7')];
+  state.tableau[1] = [card('spades', '8')]; // distance 2
+  state.tableau[5] = [card('clubs', '8')]; // distance 2
+  for (const i of [0, 2, 4, 6, 7]) state.tableau[i] = [card('diamonds', '9')];
+  assert.deepEqual(smartTarget(state, pile('tableau', 3), 1, 0), pile('tableau', 1));
+});
+
+test('smartTarget uses a free cell only when nothing else accepts the card', () => {
+  const state = emptyState();
+  state.foundations[0] = [card('hearts', 'A')];
+  state.tableau[0] = [card('spades', 'K')];
+  // Every other column is occupied by a card the king cannot land on
+  // (same rank or same colour).
+  for (const i of [1, 2, 3]) state.tableau[i] = [card('clubs', 'K')];
+  for (const i of [4, 5, 6, 7]) state.tableau[i] = [card('hearts', 'K')];
+  assert.deepEqual(smartTarget(state, pile('tableau', 0), 1, 0), pile('freecell', 0));
 });
 
 test('a stack cannot be dropped on a column that is the same pile', () => {

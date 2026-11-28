@@ -14,7 +14,8 @@ npm packages, no external assets — only the deck you already know.
   the pointer, legal piles highlight, illegal drops snap back
 - **Click-to-move** — click a card, legal destinations light up, click one;
   click the card again to send it home. `Esc` cancels.
-- **Double-click** — foundation, then a free cell, then the best column
+- **Double-click** — foundation, then the nearest column that accepts it,
+  then a free cell (free cells are the last resort)
 - **Animated transitions** — FLIP card flights, deal animation, auto-play
   cascade; respects `prefers-reduced-motion` and an in-app toggle
 - **Windows-style chrome** — menu bar, toolbar, status bar with game number,
@@ -54,7 +55,7 @@ dev-only tool: `uv run --with playwright python scripts/visual_check.py`.
 | --- | --- | --- |
 | Select a card / stack | click | arrows + `Enter` |
 | Move | click a highlighted pile | `Enter` on the focused pile |
-| Send home / to a free cell | double-click, or click the selected card again | `Enter` twice |
+| Send home, to a column, or a free cell | double-click, or click the selected card again | `Enter` twice |
 | Cancel | `Esc` | `Esc` |
 | Undo / redo | toolbar | `Ctrl+Z` / `Ctrl+Y` or `Ctrl+Shift+Z` |
 | New game / restart deal | menu | `F2` / `F3` |

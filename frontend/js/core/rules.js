@@ -144,31 +144,44 @@ export function legalTargets(state, src, numCards, srcIndex = null) {
 }
 
 /**
- * Pick the destination a double-click (or a second click on the same card)
- * should use: foundation first, then a free cell, then the best legal column.
+ * Pick the destination for a double-click (or a second click on the same card).
+ *
+ * Precedence, as a player expects it:
+ *   1. its foundation, when the card is next for that suit;
+ *   2. the nearest tableau column that accepts it (no other reasoning:
+ *      if several accept it, take the closest by column distance);
+ *   3. a free cell, which is the last resort (usually the only option).
+ *
+ * Free cells are deliberately last: parking a card there costs a resource,
+ * while putting it on a pile is always preferable.
  */
 export function smartTarget(state, src, numCards = 1, srcIndex = null) {
-  const priority = [
-    ...Array.from({ length: 4 }, (_, i) => ({ type: 'foundation', index: i })),
-    ...Array.from({ length: 4 }, (_, i) => ({ type: 'freecell', index: i })),
-  ];
-  for (const dst of priority) {
+  for (let i = 0; i < 4; i += 1) {
+    const dst = { type: 'foundation', index: i };
     if (canMove(state, src, dst, numCards, srcIndex)) return dst;
   }
+
+  // A free cell sits above the column with the same index, so its index is a
+  // good proxy for "where the player sees the card".
+  const origin = src.index;
   let best = null;
-  let bestScore = -1;
+  let bestDistance = Infinity;
   for (let i = 0; i < 8; i += 1) {
     const dst = { type: 'tableau', index: i };
     if (!canMove(state, src, dst, numCards, srcIndex)) continue;
-    // Prefer landing on a real card over an empty column, and prefer the
-    // column that is currently longest (keeps the board tidy).
-    const score = state.tableau[i].length * 2 + (state.tableau[i].length ? 1 : 0);
-    if (score > bestScore) {
-      bestScore = score;
+    const distance = Math.abs(i - origin);
+    if (distance < bestDistance) {
       best = dst;
+      bestDistance = distance;
     }
   }
-  return best;
+  if (best) return best;
+
+  for (let i = 0; i < 4; i += 1) {
+    const dst = { type: 'freecell', index: i };
+    if (canMove(state, src, dst, numCards, srcIndex)) return dst;
+  }
+  return null;
 }
 
 /** Cards are won when every foundation is complete. */
