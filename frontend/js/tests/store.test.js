@@ -131,7 +131,7 @@ test('clicking the selected card again deselects it', async () => {
   assert.equal(fake.calls.filter((c) => c[0] === 'move').length, 0);
 });
 
-test('smartMove sends a card to the nearest accepting pile', async () => {
+test('smartMove extends the deepest run instead of an empty column', async () => {
   const fake = fakeApi();
   const store = newStore(fake.api);
   await store.deal();
@@ -139,7 +139,9 @@ test('smartMove sends a card to the nearest accepting pile', async () => {
   store.smartMove(pile('tableau', 0), 1);
   const moves = fake.calls.filter((c) => c[0] === 'move');
   assert.equal(moves.length, 1);
-  // 8 of hearts can stack on the 9 of clubs, so no free cell is spent.
+  // 8 of hearts stacks on the 9 of clubs (a one-card run) and the empty columns
+  // 2-7 have no run at all, so the occupied column wins on run length, not on
+  // distance and not on being empty.
   assert.equal(moves[0][1].target_type, 'tableau');
   assert.equal(moves[0][1].target_idx, 1);
 });

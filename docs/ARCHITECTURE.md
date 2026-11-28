@@ -121,9 +121,11 @@ Selection lives in the store: clicking a card records `{pile, cardIndex,
 numCards}`; legal targets are derived with `legalTargets()`. Clicking the same
 card again (or the felt) clears the selection, exactly like `Esc`; a deliberate
 double-click — same card, under 350 ms — calls `smartTarget()`: foundation,
-then the nearest column that accepts the card, then a free cell. Free cells are
-last because parking a card there spends a resource. `Space` performs the same
-smart move from the keyboard, since `Enter` now toggles the selection.
+then the tableau column that already holds the longest valid run the cards
+would extend (a two-card run beats a lone card, a lone card beats an empty
+column; distance only breaks ties), then a free cell. Free cells are last
+because parking a card there spends a resource. `Space` performs the same smart
+move from the keyboard, since `Enter` now toggles the selection.
 
 Every legal landing is drawn: an empty pile lights its dashed slot, and an
 occupied pile lights the *top card* (`.card.legal-target`), because a non-empty

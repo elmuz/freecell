@@ -15,8 +15,9 @@ npm packages, no external assets — only the deck you already know.
 - **Click-to-move** — click a card and every legal landing lights up (the
   destination *card*, free cells and foundations), click one to move; click the
   card or the felt again to cancel. A double-click sends it home.
-- **Double-click** — foundation, then the nearest column that accepts it,
-  then a free cell (free cells are the last resort)
+- **Double-click** — foundation, then the column with the longest valid run
+  it would extend (an empty column only if nothing else fits, and the nearest
+  column breaks ties), then a free cell (free cells are the last resort)
 - **Animated transitions** — FLIP card flights, deal animation, auto-play
   cascade; respects `prefers-reduced-motion` and an in-app toggle
 - **Windows-style chrome** — menu bar, toolbar, status bar with game number,

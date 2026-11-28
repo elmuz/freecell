@@ -83,7 +83,8 @@ the presentation layer only.
 - **Snap-back animation** on invalid drop plus a shake and a status message.
 - **Click-to-move**: click a card to select, legal destinations light up, click one to
   move. Click the selected card again to send it to a free cell/foundation. `Esc` cancels.
-- **Double-click**: foundation if legal, else free cell, else nearest legal column.
+- **Double-click**: foundation if legal, else the column with the longest valid run it
+  would extend (empty column last, distance only as a tie-break), else a free cell.
 - **Keyboard**: arrows move a focus cursor between cards, `Enter`/`Space` picks up and
   drops, `1`–`8` focus columns, `A`–`D` free cells, `Esc` cancels, `F2` new game,
   `Ctrl+Z`/`Ctrl+Y` undo/redo, `H` hint, `?` help, `Ctrl+A` auto-play toggle.

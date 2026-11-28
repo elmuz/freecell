@@ -57,6 +57,18 @@ export function stackLength(state, columnIndex, startIndex) {
   return col.length - startIndex;
 }
 
+/**
+ * Length of the valid run that ends at the top of a column: how deep a pile a
+ * card landing there would join. An empty column is 0, a lone card is 1.
+ */
+export function topRunLength(state, columnIndex) {
+  const col = state.tableau[columnIndex] || [];
+  if (!col.length) return 0;
+  let start = col.length - 1;
+  while (start > 0 && canPlaceOnTableau(col[start], col[start - 1])) start -= 1;
+  return col.length - start;
+}
+
 export function emptyFreeCells(state) {
   return state.freeCells.filter((c) => !c).length;
 }
@@ -148,12 +160,15 @@ export function legalTargets(state, src, numCards, srcIndex = null) {
  *
  * Precedence, as a player expects it:
  *   1. its foundation, when the card is next for that suit;
- *   2. the nearest tableau column that accepts it (no other reasoning:
- *      if several accept it, take the closest by column distance);
+ *   2. the tableau column that already holds the longest valid run the cards
+ *      would extend: a two-card run beats a lone card, a lone card beats an
+ *      empty column. Ties go to the column nearest the source;
  *   3. a free cell, which is the last resort (usually the only option).
  *
  * Free cells are deliberately last: parking a card there costs a resource,
- * while putting it on a pile is always preferable.
+ * while putting it on a pile is always preferable. Depth beats distance on
+ * purpose: dropping onto an empty column just to be close splits nothing but
+ * creates a new pile, while extending a run keeps the board compact.
  */
 export function smartTarget(state, src, numCards = 1, srcIndex = null) {
   for (let i = 0; i < 4; i += 1) {
@@ -165,13 +180,16 @@ export function smartTarget(state, src, numCards = 1, srcIndex = null) {
   // good proxy for "where the player sees the card".
   const origin = src.index;
   let best = null;
+  let bestRun = -1;
   let bestDistance = Infinity;
   for (let i = 0; i < 8; i += 1) {
     const dst = { type: 'tableau', index: i };
     if (!canMove(state, src, dst, numCards, srcIndex)) continue;
+    const run = topRunLength(state, i);
     const distance = Math.abs(i - origin);
-    if (distance < bestDistance) {
+    if (run > bestRun || (run === bestRun && distance < bestDistance)) {
       best = dst;
+      bestRun = run;
       bestDistance = distance;
     }
   }

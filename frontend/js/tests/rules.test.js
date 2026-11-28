@@ -11,6 +11,7 @@ import {
   pileCards,
   smartTarget,
   stackLength,
+  topRunLength,
 } from '../core/rules.js';
 import { card, emptyState, pile } from './helpers.js';
 
@@ -126,16 +127,45 @@ test('smartTarget prefers a column over a free cell', () => {
   assert.equal(target.type, 'tableau');
 });
 
-test('smartTarget picks the nearest accepting column, not the tidiest one', () => {
+test('topRunLength measures the valid run that ends at the top of a column', () => {
+  const state = emptyState();
+  state.tableau[0] = [card('spades', '9'), card('hearts', '8'), card('clubs', '7')];
+  assert.equal(topRunLength(state, 0), 3);
+  state.tableau[1] = [card('spades', '9'), card('clubs', '8')]; // same colour
+  assert.equal(topRunLength(state, 1), 1);
+  state.tableau[2] = [];
+  assert.equal(topRunLength(state, 2), 0);
+});
+
+test('smartTarget prefers a column over an empty one, even a farther column', () => {
+  const state = emptyState();
+  state.tableau[4] = [card('hearts', '7')];
+  state.tableau[3] = []; // empty, distance 1
+  state.tableau[6] = [card('spades', '8')]; // accepts the 7, distance 2, run 1
+  for (const i of [0, 1, 2, 5, 7]) state.tableau[i] = [card('diamonds', '9')]; // illegal
+  assert.deepEqual(smartTarget(state, pile('tableau', 4), 1, 0), pile('tableau', 6));
+});
+
+test('smartTarget prefers the longest run, not the nearest accepting column', () => {
   const state = emptyState();
   state.tableau[3] = [card('hearts', '7')];
-  state.tableau[0] = [card('spades', '8')]; // legal, distance 3
-  state.tableau[4] = [card('clubs', '8')]; // legal, distance 1
+  state.tableau[4] = [card('clubs', '8')]; // legal, run 1, distance 1
+  state.tableau[7] = [card('spades', '10'), card('diamonds', '9'), card('clubs', '8')];
+  for (const i of [0, 1, 2, 5, 6]) state.tableau[i] = [card('diamonds', '9')]; // illegal
+  assert.equal(topRunLength(state, 7), 3);
+  assert.deepEqual(smartTarget(state, pile('tableau', 3), 1, 0), pile('tableau', 7));
+});
+
+test('smartTarget uses distance only between equally long runs', () => {
+  const state = emptyState();
+  state.tableau[3] = [card('hearts', '7')];
+  state.tableau[0] = [card('spades', '8')]; // legal, run 1, distance 3
+  state.tableau[4] = [card('clubs', '8')]; // legal, run 1, distance 1
   for (const i of [1, 2, 5, 6, 7]) state.tableau[i] = [card('diamonds', '9')]; // illegal
   assert.deepEqual(smartTarget(state, pile('tableau', 3), 1, 0), pile('tableau', 4));
 });
 
-test('smartTarget breaks an equal distance tie deterministically', () => {
+test('smartTarget breaks an equal run and distance tie deterministically', () => {
   const state = emptyState();
   state.tableau[3] = [card('hearts', '7')];
   state.tableau[1] = [card('spades', '8')]; // distance 2
