@@ -42,6 +42,9 @@ export class Board {
     // Rects captured when a drag is released: the FLIP animation must start
     // where the player let go, not where the card was picked up.
     this.dragRelease = null;
+    // Last click, used to tell a deliberate double-click from two clicks.
+    this.lastClick = null;
+    this.dragTargets = null;
   }
 
   mount() {
@@ -158,7 +161,11 @@ export class Board {
           const el = this.ensureCard(card);
           seen.add(card.id);
           this.indexMap.set(card.id, { pile: { type, index }, cardIndex });
-          if (el.parentElement !== pileEl) pileEl.append(el);
+          // Keep DOM order equal to stack order: cards are reused across deals
+          // and moves, so appending only when the parent changes can leave a
+          // pile's children out of order (wrong reading order, wrong :last-child).
+          const wanted = pileEl.children[cardIndex + 1]; // slot is child 0
+          if (wanted !== el) pileEl.insertBefore(el, wanted || null);
           // Only tableau columns fan out; a foundation and a free cell show a
           // single card face, with the rest of the pile tucked underneath.
           el.style.top = type === 'tableau' ? `${cardIndex * this.layout.strip}px` : '0px';
@@ -187,10 +194,11 @@ export class Board {
     }
 
     for (const el of this.cardEls.values()) {
-      el.classList.remove('selected', 'hinted', 'focused');
+      el.classList.remove('selected', 'hinted', 'focused', 'legal-target');
     }
 
     // Selection highlight (the picked-up stack stays gold).
+    const legal = [];
     if (this.selection) {
       const { pile, cardIndex, numCards } = this.selection;
       const cards = pileCards(state, pile);
@@ -199,9 +207,16 @@ export class Board {
         this.cardEls.get(card.id)?.classList.add('selected');
       });
       this.pileEl(pile)?.classList.add('focused');
-      for (const target of legalTargets(state, pile, numCards, cardIndex)) {
-        this.pileEl(target)?.classList.add('legal');
-      }
+      legal.push(...legalTargets(state, pile, numCards, cardIndex));
+    }
+    // While dragging, every legal landing stays lit, not just the hovered one.
+    if (this.dragTargets) legal.push(...this.dragTargets);
+    for (const target of legal) {
+      this.pileEl(target)?.classList.add('legal');
+      // An occupied pile hides its slot, so mark the card the selection would
+      // land on: that is the glow the player actually needs to see.
+      const top = topCard(state, target);
+      if (top) this.cardEls.get(top.id)?.classList.add('legal-target');
     }
 
     if (this.hint?.move) {
@@ -364,6 +379,7 @@ export class Board {
 
   beginDrag(drag, e) {
     drag.active = true;
+    this.lastClick = null;
     const state = this.store.state;
     drag.targets = legalTargets(state, drag.pile, drag.numCards, drag.cardIndex);
     const cards = pileCards(state, drag.pile).slice(
@@ -387,6 +403,8 @@ export class Board {
     this.dragLayer.classList.add('visible');
     this.host.classList.add('dragging');
     this.positionLayer(e);
+    // Set before deselect(): the resulting repaint must still show the targets.
+    this.dragTargets = drag.targets;
     this.store.deselect();
     this.store.emit('drag-start', { pile: drag.pile, numCards: drag.numCards });
   }
@@ -435,8 +453,21 @@ export class Board {
       // a card's visible strip (not its centre) still hits the right card.
       const found = this.cardFromEvent(e);
       this.setFocusFromPoint(e);
-      if (found) this.store.clickCard(found.pile, found.cardIndex);
-      else {
+      if (found) {
+        const now = performance.now();
+        const last = this.lastClick;
+        const isDouble = Boolean(
+          last &&
+            now - last.time < 350 &&
+            samePile(last.pile, found.pile) &&
+            last.cardIndex === found.cardIndex,
+        );
+        this.lastClick = isDouble
+          ? null
+          : { pile: found.pile, cardIndex: found.cardIndex, time: now };
+        if (isDouble) this.store.smartMove(found.pile, found.cardIndex);
+        else this.store.clickCard(found.pile, found.cardIndex);
+      } else {
         const pile = this.targetPileAt(e);
         if (pile) this.store.clickPile(pile);
         else this.store.deselect();
@@ -512,6 +543,7 @@ export class Board {
   }
 
   finishDrag(shaking, { keepLifted = false } = {}) {
+    this.dragTargets = null;
     this.host.classList.remove('dragging');
     this.dragLayer.classList.remove('visible');
     this.dragLayer.innerHTML = '';
@@ -520,6 +552,7 @@ export class Board {
       this.dragRelease = null;
     }
     for (const type of TYPES) this.pileEls[type].forEach((el) => el.classList.remove('drag-over', 'drag-bad'));
+    if (this.store.state) this.paint(this.store.state);
     if (shaking) {
       this.store.emit('invalid', {
         src: null,
@@ -585,9 +618,18 @@ export class Board {
     if (cand.pile) this.setFocus(cand.pile, cand.cardIndex);
   }
 
-  activateFocus() {
+  activateFocus(kind = 'select') {
     if (!this.focus) return false;
     const { pile, cardIndex } = this.focus;
+    if (kind === 'smart') {
+      const selected = this.store.selection;
+      if (selected) this.store.smartMove(selected.pile, selected.cardIndex);
+      else {
+        const cards = pileCards(this.store.state, pile);
+        if (cards.length) this.store.smartMove(pile, cards.length - 1);
+      }
+      return true;
+    }
     if (cardIndex !== null) {
       this.store.clickCard(pile, cardIndex);
       return true;

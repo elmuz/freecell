@@ -66,9 +66,13 @@ export function bindKeyboard({ store, board, chrome }) {
         board.moveFocus(0, 1);
         return;
       case 'Enter':
-      case ' ':
         e.preventDefault();
         if (!board.activateFocus()) store.deselect();
+        return;
+      case ' ':
+        // Send the selected card home / to the nearest pile or free cell.
+        e.preventDefault();
+        if (!board.activateFocus('smart')) store.deselect();
         return;
       default:
         break;

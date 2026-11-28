@@ -120,12 +120,23 @@ test('clicking a second pile drops the selection there', async () => {
   assert.equal(fake.calls.filter((c) => c[0] === 'move').length, 1);
 });
 
-test('clicking the same card twice smart-moves it', async () => {
+test('clicking the selected card again deselects it', async () => {
   const fake = fakeApi();
   const store = newStore(fake.api);
   await store.deal();
   store.clickCard(pile('tableau', 0), 1);
+  assert.ok(store.selection);
   store.clickCard(pile('tableau', 0), 1);
+  assert.equal(store.selection, null);
+  assert.equal(fake.calls.filter((c) => c[0] === 'move').length, 0);
+});
+
+test('smartMove sends a card to the nearest accepting pile', async () => {
+  const fake = fakeApi();
+  const store = newStore(fake.api);
+  await store.deal();
+  store.clickCard(pile('tableau', 0), 1);
+  store.smartMove(pile('tableau', 0), 1);
   const moves = fake.calls.filter((c) => c[0] === 'move');
   assert.equal(moves.length, 1);
   // 8 of hearts can stack on the 9 of clubs, so no free cell is spent.

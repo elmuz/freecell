@@ -356,14 +356,16 @@ export class Chrome {
           <tr><th>Ctrl+Y / Ctrl+Shift+Z</th><td>Redo</td></tr>
           <tr><th>H</th><td>Hint: highlight a recommended move</td></tr>
           <tr><th>Arrows</th><td>Move the focus cursor</td></tr>
-          <tr><th>Enter / Space</th><td>Pick up, or drop on the focused pile</td></tr>
+          <tr><th>Enter</th><td>Pick up, or drop on the focused pile</td></tr>
+          <tr><th>Space</th><td>Send the selected card home (foundation, then pile, then free cell)</td></tr>
           <tr><th>1–8</th><td>Focus a tableau column</td></tr>
           <tr><th>A–D</th><td>Focus a free cell</td></tr>
           <tr><th>Esc</th><td>Cancel the current selection</td></tr>
           <tr><th>?</th><td>This help</td></tr>
         </table>
-        <p class="muted">Mouse: click a card then click a destination, double-click to send a
-        card home, or drag a stack. A right-click sends a card to a free cell.</p>`;
+        <p class="muted">Mouse: click a card (legal landings light up), click a destination to
+        move, click the card or the table again to cancel. Double-click to send it home, drag a
+        stack, or right-click to send a card to a free cell or foundation.</p>`;
     }
     this.openDialog('dlg-help');
   }

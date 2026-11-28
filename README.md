@@ -12,8 +12,9 @@ npm packages, no external assets — only the deck you already know.
   stay sharp at any size.
 - **Drag with Pointer Events** — mouse, touch and pen; a lifted stack follows
   the pointer, legal piles highlight, illegal drops snap back
-- **Click-to-move** — click a card, legal destinations light up, click one;
-  click the card again to send it home. `Esc` cancels.
+- **Click-to-move** — click a card and every legal landing lights up (the
+  destination *card*, free cells and foundations), click one to move; click the
+  card or the felt again to cancel. A double-click sends it home.
 - **Double-click** — foundation, then the nearest column that accepts it,
   then a free cell (free cells are the last resort)
 - **Animated transitions** — FLIP card flights, deal animation, auto-play
@@ -55,8 +56,8 @@ dev-only tool: `uv run --with playwright python scripts/visual_check.py`.
 | --- | --- | --- |
 | Select a card / stack | click | arrows + `Enter` |
 | Move | click a highlighted pile | `Enter` on the focused pile |
-| Send home, to a column, or a free cell | double-click, or click the selected card again | `Enter` twice |
-| Cancel | `Esc` | `Esc` |
+| Cancel the selection | click the card again, or the felt | `Enter` again / `Esc` |
+| Send home (smart move) | double-click | `Space` |
 | Undo / redo | toolbar | `Ctrl+Z` / `Ctrl+Y` or `Ctrl+Shift+Z` |
 | New game / restart deal | menu | `F2` / `F3` |
 | Hint | toolbar | `H` |

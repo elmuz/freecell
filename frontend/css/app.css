@@ -275,6 +275,14 @@ body {
         0 0 18px rgba(255, 213, 74, .45),
         0 4px 12px rgba(0, 0, 0, .3);
 }
+.card.legal-target {
+    outline: 3px solid var(--gold);
+    outline-offset: -1px;
+    box-shadow:
+        0 0 0 3px rgba(255, 213, 74, .35),
+        0 0 20px rgba(255, 213, 74, .5),
+        0 4px 12px rgba(0, 0, 0, .28);
+}
 .card.hinted {
     outline: 2px solid #6ec6ff;
     outline-offset: -1px;

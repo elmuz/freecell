@@ -119,9 +119,15 @@ click-to-move and drag coexist without the classic `mousedown`/`click` conflict.
 
 Selection lives in the store: clicking a card records `{pile, cardIndex,
 numCards}`; legal targets are derived with `legalTargets()`. Clicking the same
-card again triggers `smartTarget()`: foundation, then the nearest column that
-accepts the card, then a free cell. Free cells are last because parking a card
-there spends a resource; moving it onto a pile is always preferable.
+card again (or the felt) clears the selection, exactly like `Esc`; a deliberate
+double-click — same card, under 350 ms — calls `smartTarget()`: foundation,
+then the nearest column that accepts the card, then a free cell. Free cells are
+last because parking a card there spends a resource. `Space` performs the same
+smart move from the keyboard, since `Enter` now toggles the selection.
+
+Every legal landing is drawn: an empty pile lights its dashed slot, and an
+occupied pile lights the *top card* (`.card.legal-target`), because a non-empty
+pile hides its slot. The same set stays visible for the whole drag.
 
 ### Motion policy
 

@@ -91,6 +91,22 @@ JS_LEGAL_PILES = """
 }))
 """
 
+JS_LEGAL_GLOW = """
+() => {
+  const piles = [...document.querySelectorAll('#table .pile.legal')];
+  const mismatched = piles.filter((p) => {
+    const cards = p.querySelectorAll('.card');
+    if (!cards.length) return false;
+    return !cards[cards.length - 1].classList.contains('legal-target');
+  }).length;
+  return {
+    legal: piles.length,
+    mismatched,
+    marked: document.querySelectorAll('#table .card.legal-target').length,
+  };
+}
+"""
+
 JS_PILE_CENTRE = """
 (pile) => {
   const el = document.querySelector(`#table .pile[data-type="${pile.type}"][data-index="${pile.index}"]`);
@@ -211,6 +227,36 @@ def card_point(page, column: int, from_bottom: int = 0):
     )
 
 
+def find_occupied_target(page, seeds=(2024, 777, 12345, 4242, 99, 31337)):
+    """Deal until a card can land on an occupied column; select it.
+
+    Needed to prove the destination *card* glows, not just the dashed slot of
+    an empty pile (which is what the first legal target usually is).
+    """
+    for seed in seeds:
+        page.evaluate("(s) => window.freecell.store.deal(s)", seed)
+        settle(page)
+        info = page.evaluate(
+            """() => {
+              const s = window.freecell.store;
+              for (let ci = 0; ci < 8; ci += 1) {
+                const col = s.state.tableau[ci];
+                if (!col.length) continue;
+                const cardIndex = col.length - 1;
+                s.setSelection({ pile: { type: 'tableau', index: ci }, cardIndex, numCards: 1 });
+                const legal = s.legalTargets();
+                const target = legal.find((t) => t.type === 'tableau' && s.state.tableau[t.index].length);
+                if (target) return { column: ci, cardIndex, target, legal: legal.length };
+                s.deselect();
+              }
+              return null;
+            }"""
+        )
+        if info:
+            return info
+    return None
+
+
 def find_legal_click_move(page):
     """Select cards until one exposes a legal destination; return the pair.
 
@@ -325,6 +371,15 @@ def run(args: argparse.Namespace) -> int:
             report.check("clicking a card selects it and marks legal targets", bool(found))
             shot("03-selected")
             if found:
+                # Every legal landing must be visible, including occupied piles
+                # where the dashed slot is hidden behind the cards.
+                glow = page.evaluate(JS_LEGAL_GLOW)
+                report.check(
+                    "occupied legal piles glow on their top card",
+                    glow["mismatched"] == 0,
+                    f"{glow['legal']} legal pile(s), {glow['marked']} card(s) marked",
+                )
+                shot("03b-legal-targets")
                 before = shape(api_state(base))
                 page.mouse.click(*found["dest"])
                 page.wait_for_timeout(500)
@@ -335,6 +390,29 @@ def run(args: argparse.Namespace) -> int:
                     page.keyboard.press("Control+z")
                     page.wait_for_timeout(400)
                     report.check("Ctrl+Z undoes the click-move", shape(api_state(base)) == before)
+
+                # A slow second click on the same card cancels instead of moving.
+                page.mouse.click(*found["source"])
+                page.wait_for_timeout(450)
+                page.mouse.click(*found["source"])
+                page.wait_for_timeout(250)
+                selected = page.evaluate("() => document.querySelectorAll('#table .card.selected').length")
+                report.check("clicking the selected card again deselects it", selected == 0)
+                report.check("the second click does not move anything", shape(api_state(base)) == before)
+
+            print("\nlegal target preview:")
+            occupied = find_occupied_target(page)
+            if occupied:
+                glow = page.evaluate(JS_LEGAL_GLOW)
+                report.check(
+                    "a card that can land on a pile glows on the destination card",
+                    glow["marked"] > 0 and glow["mismatched"] == 0,
+                    f"{glow['legal']} legal pile(s), {glow['marked']} card(s) marked",
+                )
+                shot("03c-occupied-target")
+                page.keyboard.press("Escape")
+            else:
+                report.check("a card that can land on a pile glows on the destination card", False, "no scenario")
 
             print("\nkeyboard:")
             before = layout_shape(api_state(base))
@@ -357,10 +435,15 @@ def run(args: argparse.Namespace) -> int:
             page.keyboard.press("Enter")  # select its top card
             selected = page.evaluate("() => document.querySelectorAll('#table .card.selected').length")
             report.check("keyboard selects a card", selected > 0)
-            page.keyboard.press("Enter")  # second Enter: smart move
+            page.keyboard.press("Enter")  # second Enter: deselect
+            page.wait_for_timeout(120)
+            selected = page.evaluate("() => document.querySelectorAll('#table .card.selected').length")
+            report.check("a second Enter deselects", selected == 0)
+            page.keyboard.press("Enter")  # select again
+            page.keyboard.press(" ")  # Space: smart move
             page.wait_for_timeout(600)
             settle(page)
-            report.check("keyboard moves a card", shape(api_state(base)) != before)
+            report.check("Space sends the selected card home", shape(api_state(base)) != before)
             page.keyboard.press("Escape")
             report.check(
                 "Escape clears the selection",

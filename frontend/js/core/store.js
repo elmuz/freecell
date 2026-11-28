@@ -219,8 +219,11 @@ export class Store extends EventTarget {
       this.move(sel.pile, pile, sel.numCards, sel.cardIndex);
       return;
     }
-    if (sel && samePile(sel.pile, pile) && sel.cardIndex === cardIndex && pile.type !== 'foundation') {
-      this.smartMove(pile, cardIndex);
+    // Clicking the card that is already selected deselects it, exactly like
+    // Escape. Sending a card home is a deliberate gesture (double-click, or
+    // Space), not the side effect of a second click.
+    if (sel && samePile(sel.pile, pile) && sel.cardIndex === cardIndex) {
+      this.deselect();
       return;
     }
     const cards = pileCards(this.state, pile);
