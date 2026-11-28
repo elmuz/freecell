@@ -1,55 +1,88 @@
-# FreeCell Solitaire Web App
+<p align="center">
+  <img src="docs/assets/logo.png" alt="FreeCell logo" width="120">
+</p>
 
-A self-contained FreeCell game: a tested Python rules engine behind a FastAPI
-API, and a dependency-free JavaScript table in the browser. No build step, no
-npm packages, no external assets — only the deck you already know.
+<h1 align="center">FreeCell</h1>
+
+<p align="center">
+  <em>Windows-style FreeCell in the browser: a tested Python rules engine<br>
+  behind a dependency-free JavaScript table.</em>
+</p>
+
+<!-- markdownlint-disable MD013 -->
+<p align="center">
+  <a href="https://github.com/elmuz/freecell/actions/workflows/ci.yml"><img src="https://github.com/elmuz/freecell/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
+  <a href="https://github.com/elmuz/freecell/actions/workflows/image.yml"><img src="https://github.com/elmuz/freecell/actions/workflows/image.yml/badge.svg?branch=main" alt="Container image"></a>
+  <a href="https://github.com/astral-sh/uv"><img src="https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/uv/main/assets/badge/v0.json" alt="uv"></a>
+  <a href="https://github.com/astral-sh/ruff"><img src="https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json" alt="Ruff"></a>
+  <a href="https://github.com/astral-sh/ty"><img src="https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ty/main/assets/badge/v0.json" alt="ty"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
+</p>
+<!-- markdownlint-enable MD013 -->
+
+**The server is the referee.** A Python engine owns the deck, the moves and the
+undo history; the browser mirrors the rules only to light up legal targets
+before the round trip. No framework, no build step, no npm packages, no
+external assets.
+
+<p align="center">
+  <img src="docs/assets/screenshot.png" alt="A dealt game: click a card and every legal landing lights up" width="760">
+</p>
 
 ## Features
 
-- **Full FreeCell rules** — deals, single cards, multi-card stacks, foundations
-- **Table that fits** — the board scales to the window; 8 columns always fit,
-  from a 390 px phone in portrait to 4K. Card faces are vector (SVG), so they
-  stay sharp at any size.
-- **Drag with Pointer Events** — mouse, touch and pen; a lifted stack follows
-  the pointer, legal piles highlight, illegal drops snap back
-- **Click-to-move** — click a card and every legal landing lights up (the
-  destination *card*, free cells and foundations), click one to move; click the
-  card or the felt again to cancel. A double-click sends it home.
-- **Double-click** — foundation, then the column with the longest valid run
-  it would extend (an empty column only if nothing else fits, and the nearest
-  column breaks ties), then a free cell (free cells are the last resort)
-- **Animated transitions** — FLIP card flights, deal animation, auto-play
-  cascade; respects `prefers-reduced-motion` and an in-app toggle
+- **Complete FreeCell rules** — deals, single cards, multi-card stacks,
+  foundations, auto-play, win detection, plus solvability analysis and hints.
+- **A table that fits** — one geometry function sizes the cards for 390 px
+  phones, 1280×720 laptops and 4K; card faces are SVG, so they stay crisp.
+  Covered cards always expose their rank *and* suit.
+- **Pointer-event dragging** — mouse, touch and pen; the lifted stack follows
+  the pointer, legal piles light up, illegal drops animate back.
+- **Three ways to move** — drag, click-to-move (every legal landing is
+  highlighted), or double-click to send a card home. Keyboard play is complete.
+- **FLIP animation** — cards fly from where you released them, auto-play
+  cascades one card at a time, and `prefers-reduced-motion` is respected.
 - **Windows-style chrome** — menu bar, toolbar, status bar with game number,
-  moves and elapsed time, statistics, select-game dialog, help
+  moves and clock, statistics, select-game dialog, help, synthesized sounds.
 - **Reproducible deals** — every deal is a seed, so `Game #42` is always the
-  same layout and can be replayed or shared
-- **Resume after reload** — the position and clock are saved locally
-- **Undo / redo as user actions** — one `Ctrl+Z` undoes a move *and* the
-  auto-play cascade it triggered
-- **Auto-play** — safe cards go home automatically (toggleable)
-- **Hint** — highlights a concrete recommended move, not an essay
-- **Keyboard playable** — cursor navigation, shortcuts, screen-reader labels
-- **Auto-resolve** — when no decisions remain, the game finishes itself
-
-Tests: 166 backend + 43 frontend unit tests, plus a 36-check browser harness
-that measures real geometry and drives real input.
+  same layout and can be shared or replayed.
+- **Nothing to install to play, nothing to back up to host** — the position,
+  clock and stats live in `localStorage`; the server keeps only the live game.
 
 ## Quick start
 
-```bash
-uv sync --group dev        # dependencies
-make run                   # http://localhost:8000
-```
+### 1. Run the container (a NAS or a container station counts)
 
 ```bash
-make test                  # backend (pytest) + frontend (node:test)
-make visual-check          # headless Chromium geometry + interaction audit
-make lint format type-check
+docker run -d --name freecell -p 8090:8000 --restart unless-stopped \
+  --read-only --tmpfs /tmp ghcr.io/elmuz/freecell:latest
 ```
 
-The visual check writes screenshots to `.artifacts/ux/` (git-ignored). It is a
-dev-only tool: `uv run --with playwright python scripts/visual_check.py`.
+Or with the bundled compose file, which also works as a QNAP Container Station
+application:
+
+```bash
+docker compose up -d          # http://localhost:8090
+```
+
+`edge` follows `main`, `latest` and `1.0.0` are release tags. Multi-arch:
+`linux/amd64` and `linux/arm64`. See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
+
+### 2. Run from source
+
+```bash
+uv sync --group dev
+make run                      # http://localhost:8000
+```
+
+### 3. Check it
+
+```bash
+make test                     # 166 backend + 55 frontend unit tests
+make lint format type-check   # ruff + ty
+make visual-check             # headless Chromium geometry/input audit
+make smoke                    # build the image and hit its API
+```
 
 ## Controls
 
@@ -66,84 +99,34 @@ dev-only tool: `uv run --with playwright python scripts/visual_check.py`.
 | Help | menu | `?` |
 | Send to free cell / foundation | right-click | — |
 
-## Deals, saves and statistics
-
-- **Game number** — shown in the status bar. `Game → Select game…` deals that
-  exact layout; the same number always produces the same cards.
-- **Resume** — the position, game number and elapsed time are saved in
-  `localStorage` after every action, and restored when you reload.
-- **Statistics** — games played/won, win rate, current and best streak, stored
-  locally. `Game → Statistics…`.
-- **Options** — auto-play, animations, sounds and high contrast.
-
-## API
-
-All endpoints return JSON. The server is the source of truth; the browser
-mirrors the rules only to highlight legal targets instantly.
-
-| Method | Path | Purpose |
-| --- | --- | --- |
-| POST | `/api/deal` | New deal; body `{"seed": N}` optional |
-| POST | `/api/move` | Validate and apply a move |
-| POST | `/api/undo` | Undo the last user action |
-| POST | `/api/redo` | Redo |
-| POST | `/api/reset` | Back to the initial deal |
-| GET | `/api/state` | Current state |
-| GET | `/api/hint` | One concrete recommended move |
-| POST | `/api/restore` | Restore a saved position |
-| GET | `/api/check-win` | Win flag |
-| GET | `/api/can-auto-resolve` | Can the game finish itself? |
-| POST | `/api/auto-resolve` | Finish the game |
-| GET | `/api/can-partial-resolve` | Is a safe foundation move available? |
-| POST | `/api/partial-resolve` | Play all safe foundation moves |
-| GET | `/api/solvability-status` | Position assessment |
-| GET | `/api/solvability-path` | DFS horizon search |
-
-A move request:
-
-```json
-{"source_type": "tableau", "source_idx": 3, "target_type": "tableau",
- "target_idx": 5, "num_cards": 2, "auto_play": true}
-```
-
-The response is the new state plus `moves`: every internal step taken, in order,
-each with `card_ids` and an `auto` flag. The UI animates that list, and a single
-undo reverts all of it.
-
-## Project layout
-
-```
-main.py                    FastAPI app: Card, GameState, rules, API, static files
-tests/                     Backend tests (166)
-frontend/
-  index.html               App shell: menu bar, toolbar, board, status bar, dialogs
-  css/app.css              All styling and CSS variables
-  js/
-    app.js                 Bootstrap and event wiring
-    core/                  Pure, testable modules
-      rules.js             FreeCell rules (mirror of the engine, for feedback)
-      cards.js             SVG card faces and labels
-      layout.js            Board geometry from the viewport and column heights
-      store.js             State, selection, undo/redo, settings, session
-      api.js               fetch wrapper
-      settings.js          localStorage: settings, stats, saved session
-    ui/
-      board.js             Piles, cards, FLIP animation, pointer drag
-      chrome.js            Menu bar, toolbar, status bar, dialogs
-      input.js             Keyboard shortcuts and cursor navigation
-      sound.js             Synthesised sounds (Web Audio, no files)
-    tests/                 Frontend unit tests (43, node:test)
-scripts/visual_check.py    Headless-Chromium geometry + interaction audit
-docs/                      Architecture and the UX overhaul plan
-```
+Deals, saves and statistics: the game number in the status bar *is* the seed —
+`Game → Select Game…` redeals that layout. The position, elapsed time and your
+played/won/streak statistics stay in `localStorage` and survive a reload; the
+server never sees them.
 
 ## Documentation
 
 | Document | Contents |
 | --- | --- |
 | [docs/index.md](docs/index.md) | Documentation index |
-| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Layers, data flow, rendering and drag design |
-| [docs/UX-PLAN.md](docs/UX-PLAN.md) | The overhaul plan, phases and their verification |
+| [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) | Container image, tags, container stations, upgrades |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Engine and table layers, state flow, FLIP, drag, geometry |
+| [docs/API.md](docs/API.md) | HTTP API and the shape of a move |
+| [docs/UX-PLAN.md](docs/UX-PLAN.md) | Frontend decisions, browser verification, open ideas |
+| [AGENTS.md](AGENTS.md) | Conventions for contributors and coding agents |
+
+## Project layout
+
+```text
+main.py                    FastAPI app: Card, GameState, rules, API, static files
+frontend/                  index.html, css/, js/{core,ui}, js/tests/
+tests/                     Backend tests (pytest)
+scripts/visual_check.py    Headless-Chromium geometry + interaction audit
+scripts/smoke-container.sh Build, run and probe the container image
+Dockerfile                 python:3.13-slim + uv, one worker, read-only
+compose.yaml               Deployment for Docker Compose / Container Station
+docs/                      Architecture, API, deployment, UX notes
+```
 
 ## License
 
