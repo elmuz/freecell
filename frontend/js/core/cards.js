@@ -20,6 +20,35 @@ export const SUIT_NAME = {
   spades: 'spades',
 };
 
+/** The card face grid, in user units. The board layout works in the same grid. */
+export const CARD_VIEW = { w: 100, h: 140 };
+
+/**
+ * Corner index geometry, in card units.
+ *
+ * The tableau fan in `core/layout.js` must expose this much of a covered card,
+ * otherwise the rank is cut in half and the suit is hidden, which makes the
+ * board unreadable on a wide, short window. Keep the two in sync from here.
+ */
+export const CORNER_INDEX = {
+  rankY: 14,
+  rankSize: 19,
+  tenSize: 16,
+  suitY: 27,
+  suitSize: 11.5,
+};
+
+// Bottom of the suit glyph, conservatively: measured 30.5 units for a 11.5em
+// suit in Chromium (it is drawn from y=24.5 to y=30.5), rounded up.
+const SUIT_BOTTOM = CORNER_INDEX.suitY + CORNER_INDEX.suitSize * 0.26;
+
+/**
+ * Fraction of the card height the fan has to expose to show rank *and* suit:
+ * the ink ends at 30 units, plus one unit of breathing room, out of 140 — about
+ * 22 %, which is what `stripMin` in `core/layout.js` enforces.
+ */
+export const CORNER_INDEX_H = (SUIT_BOTTOM + 1) / CARD_VIEW.h;
+
 const RED = '#c8102e';
 const BLACK = '#1b1b1b';
 const INK = (card) => (card.color === 'red' ? RED : BLACK);
@@ -45,11 +74,11 @@ const FONT = "Georgia, 'Times New Roman', serif";
 const corner = (card) => {
   const glyph = SUIT_GLYPH[card.suit];
   const ink = INK(card);
-  const rankSize = card.rank === '10' ? 16 : 19;
+  const rankSize = card.rank === '10' ? CORNER_INDEX.tenSize : CORNER_INDEX.rankSize;
   return `
     <g fill="${ink}" font-family="${FONT}" text-anchor="middle" dominant-baseline="central">
-      <text x="11" y="14" font-size="${rankSize}" font-weight="700" letter-spacing="-0.6">${card.rank}</text>
-      <text x="11" y="27" font-size="11.5">${glyph}</text>
+      <text x="11" y="${CORNER_INDEX.rankY}" font-size="${rankSize}" font-weight="700" letter-spacing="-0.6">${card.rank}</text>
+      <text x="11" y="${CORNER_INDEX.suitY}" font-size="${CORNER_INDEX.suitSize}">${glyph}</text>
     </g>`;
 };
 
@@ -86,7 +115,7 @@ export function cardFace(card) {
   if (card.rank === 'A') centre = ace(card);
   else if (['J', 'Q', 'K'].includes(card.rank)) centre = court(card);
   else centre = pips(card);
-  return `<svg viewBox="0 0 100 140" preserveAspectRatio="xMidYMid meet" aria-hidden="true">
+  return `<svg viewBox="0 0 ${CARD_VIEW.w} ${CARD_VIEW.h}" preserveAspectRatio="xMidYMid meet" aria-hidden="true">
     <rect x="0.6" y="0.6" width="98.8" height="138.8" rx="7" fill="#fffefb" stroke="#2b2b2b" stroke-width="1.1"/>
     <rect x="3.2" y="3.2" width="93.6" height="133.6" rx="5" fill="none"
       stroke="${INK(card)}" stroke-opacity="0.12" stroke-width="0.8"/>

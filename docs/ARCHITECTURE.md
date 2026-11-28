@@ -96,8 +96,24 @@ to `--card-w`, `--card-h`, `--strip` and absolute pile coordinates. Nothing else
 sets a pixel size, which is why the board fits 390×844 and 2560×1440 with the
 same code.
 
-The stack strip is capped at 30 % of the card height so a covered card shows
-only its rank/suit corner; the pip grid starts below that line.
+The face-up row is not eight even slots over the eight tableau columns: it is
+two groups of four (free cells | foundations). Cards inside a group sit at
+`gapIn` (0.6 of the column gap) and the space that frees up becomes `groupGap`
+between the groups, so the pairs read as groups while the outer edges stay
+flush with the first and last column.
+
+The stack strip is bounded on both sides: at most 30 % of the card height (a
+wider fan only wastes height), and at least `CORNER_INDEX_H` — about 22 %,
+exported by `core/cards.js` right next to the corner-index geometry it
+describes — so a covered card always exposes the whole index, rank *and* suit.
+When the tallest column does not fit, the card shrinks; the fan is only
+squeezed past that floor by the last-resort branch for viewports that cannot
+hold even `MIN_CARD_W`.
+
+Sizing the card from the viewport width alone is what made the board look
+zoomed on a wide, short window: the cards grew to fill the width while the fan
+collapsed to 10 % of the card height, so every covered card showed a clipped
+rank and no suit at all.
 
 ### Rendering and FLIP
 

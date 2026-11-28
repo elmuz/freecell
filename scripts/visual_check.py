@@ -45,7 +45,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 
 JS_GEOMETRY = """
-() => {
+async () => {
+  // The fan minimum lives with the card face; import it instead of copying it.
+  const { CORNER_INDEX_H } = await import('/js/core/cards.js');
   const rect = (el) => {
     const r = el.getBoundingClientRect();
     return { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height) };
@@ -65,6 +67,9 @@ JS_GEOMETRY = """
       cardRight: own.length ? Math.max(...own.map((r) => r.x + r.w)) : null,
       cardTop: own.length ? Math.min(...own.map((r) => r.y)) : null,
       cardBottom: own.length ? Math.max(...own.map((r) => r.y + r.h)) : null,
+      // Fan pitch between consecutive cards: how much of a covered card is
+      // actually visible to the player.
+      strides: own.slice(1).map((r, i) => r.y - own[i].y),
     };
   });
   return {
@@ -81,6 +86,7 @@ JS_GEOMETRY = """
     cardW: cards.length ? Math.round(cards[0].getBoundingClientRect().width) : 0,
     cardH: cards.length ? Math.round(cards[0].getBoundingClientRect().height) : 0,
     animations: document.getAnimations().length,
+    cornerIndexH: CORNER_INDEX_H,
   };
 }
 """
@@ -297,6 +303,26 @@ def audit_layout(report: Report, geo: dict, label: str) -> None:
         f"{label}: cards are legible (>= 40px wide)",
         geo["cardW"] >= 40,
         f"card {geo['cardW']}x{geo['cardH']}px, tallest column {tall}",
+    )
+    # The face-up row is two groups, not eight even slots: the free cells and the
+    # foundations have to be visibly separated.
+    fc, fo = geo["freeCells"], geo["foundations"]
+    inner = fc[1]["x"] - (fc[0]["x"] + fc[0]["w"])
+    between = fo[0]["x"] - (fc[3]["x"] + fc[3]["w"])
+    report.check(
+        f"{label}: free cells and foundations read as two groups",
+        inner >= 3 and between >= inner * 3,
+        f"inner gap {inner}px, group gap {between}px",
+    )
+    # A covered card must show rank *and* suit, not a clipped rank: the fan
+    # pitch has to clear the corner index of the face.
+    need = geo["cardH"] * geo["cornerIndexH"]
+    strides = [s for c in geo["columns"] for s in c["strides"]]
+    worst = min(strides) if strides else need
+    report.check(
+        f"{label}: covered cards expose rank and suit",
+        worst >= need - 1,
+        f"fan {worst:.0f}px of {geo['cardH']}px card, need {need:.0f}px",
     )
 
 

@@ -1,7 +1,17 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { PIP_LAYOUT, SUIT_GLYPH, cardBack, cardFace, cardLabel, pileAriaLabel } from '../core/cards.js';
+import {
+  CARD_VIEW,
+  CORNER_INDEX,
+  CORNER_INDEX_H,
+  PIP_LAYOUT,
+  SUIT_GLYPH,
+  cardBack,
+  cardFace,
+  cardLabel,
+  pileAriaLabel,
+} from '../core/cards.js';
 import { RANKS, SUITS } from '../core/rules.js';
 import { card } from './helpers.js';
 
@@ -22,6 +32,18 @@ test('pip centres stay inside the safe area of the card', () => {
       assert.ok(y >= 40 && y <= 112, `rank ${rank} y=${y} must clear the corner marker`);
     }
   }
+});
+
+test('the corner index height matches the rendered markup', () => {
+  // The layout fan is sized from CORNER_INDEX_H, so it has to describe the same
+  // text nodes the face draws: rank at rankY, suit at suitY, both in-card.
+  const svg = cardFace(card('hearts', 'K'));
+  assert.ok(svg.includes(`y="${CORNER_INDEX.rankY}" font-size="${CORNER_INDEX.rankSize}"`));
+  assert.ok(svg.includes(`y="${CORNER_INDEX.suitY}" font-size="${CORNER_INDEX.suitSize}"`));
+  const bottom = CORNER_INDEX.suitY + CORNER_INDEX.suitSize * 0.26;
+  assert.ok(bottom < CARD_VIEW.h, 'the suit glyph stays on the face');
+  assert.ok(Math.abs(CORNER_INDEX_H - (bottom + 1) / CARD_VIEW.h) < 1e-9);
+  assert.ok(CORNER_INDEX_H > 0.2 && CORNER_INDEX_H < 0.25, `index is ${CORNER_INDEX_H}`);
 });
 
 test('a face renders the rank and suit in both corners', () => {

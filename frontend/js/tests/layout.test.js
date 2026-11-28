@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
+import { CORNER_INDEX_H } from '../core/cards.js';
 import { MIN_CARD_W, computeLayout } from '../core/layout.js';
 
 const VIEWPORTS = [
@@ -10,6 +11,19 @@ const VIEWPORTS = [
   [2560, 1440],
   [390, 844],
   [900, 600],
+];
+
+// Board area (viewport minus browser chrome) of real windows that used to
+// collapse the fan: wide and short, or with a tall column on screen.
+const BOARD_VIEWPORTS = [
+  [1024, 500],
+  [1280, 620],
+  [1366, 568],
+  [1440, 700],
+  [1600, 600],
+  [1920, 880],
+  [1920, 600],
+  [2560, 1240],
 ];
 
 const LENGTHS = [7, 7, 7, 7, 6, 6, 6, 6];
@@ -59,16 +73,66 @@ test('cards grow with the viewport up to the cap', () => {
   assert.ok(large.cardW <= 170);
 });
 
-test('the top row is aligned with the tableau grid', () => {
-  const l = computeLayout({ vw: 1440, vh: 900, columnLengths: LENGTHS });
-  assert.equal(l.piles.freecell[0].x, l.piles.tableau[0].x);
-  assert.equal(l.piles.foundation[0].x, l.piles.tableau[4].x);
-  assert.equal(l.piles.freecell[0].y, l.pad);
-  assert.ok(l.piles.tableau[0].y > l.piles.freecell[0].y + l.cardH);
+test('the top row spans the tableau grid', () => {
+  for (const [vw, vh] of [...VIEWPORTS, ...BOARD_VIEWPORTS]) {
+    const l = computeLayout({ vw, vh, columnLengths: LENGTHS });
+    const top = [...l.piles.freecell, ...l.piles.foundation];
+    const left = Math.min(...top.map((p) => p.x));
+    const right = Math.max(...top.map((p) => p.x)) + l.cardW;
+    assert.equal(left, l.piles.tableau[0].x, `${vw}x${vh}: left edge`);
+    assert.equal(right, l.piles.tableau[7].x + l.cardW, `${vw}x${vh}: right edge`);
+    assert.equal(l.piles.freecell[0].y, l.pad);
+    assert.ok(l.piles.tableau[0].y > l.piles.freecell[0].y + l.cardH);
+  }
+});
+
+test('the free cells and the foundations read as two groups', () => {
+  for (const [vw, vh] of [...VIEWPORTS, ...BOARD_VIEWPORTS]) {
+    const l = computeLayout({ vw, vh, columnLengths: LENGTHS });
+    const label = `${vw}x${vh}`;
+    const fc = l.piles.freecell;
+    const fo = l.piles.foundation;
+    const intra = fc[1].x - (fc[0].x + l.cardW);
+    assert.equal(fo[1].x - (fo[0].x + l.cardW), intra, `${label}: groups use the same inner gap`);
+    const between = fo[0].x - (fc[3].x + l.cardW);
+    assert.ok(intra >= 3, `${label}: inner gap ${intra}`);
+    assert.ok(between >= intra * 3, `${label}: group gap ${between} vs inner ${intra}`);
+    assert.ok(between < l.groupGap + l.gap, `${label}: group gap stays sane (${between})`);
+  }
 });
 
 test('the strip is bounded so covered cards still show their corner', () => {
   const l = computeLayout({ vw: 1440, vh: 900, columnLengths: [12, 7, 5, 4, 4, 4, 4, 4] });
   assert.ok(l.strip <= Math.round(l.cardH * 0.3) + 1, 'strip must not exceed 30% of the card');
   assert.ok(l.strip >= Math.round(l.cardH * 0.1) - 1, 'strip must stay readable');
+});
+
+test('a covered card always exposes its whole corner index (rank *and* suit)', () => {
+  // Regression: cards were sized from the viewport width alone and the fan was
+  // squeezed to 10% of the card height, so on a wide, short window the rank
+  // was clipped and the suit was invisible. The fan now has to clear
+  // CORNER_INDEX_H of the card, which is ~22%.
+  const lengths = [7, 7, 7, 7, 6, 6, 6, 6];
+  for (const [vw, vh] of BOARD_VIEWPORTS) {
+    const l = computeLayout({ vw, vh, columnLengths: lengths });
+    const need = l.cardH * CORNER_INDEX_H;
+    assert.ok(
+      l.strip >= need - 1,
+      `${vw}x${vh}: strip ${l.strip}/${l.cardH} = ${(100 * l.strip / l.cardH).toFixed(1)}% < ${(100 * CORNER_INDEX_H).toFixed(1)}%`,
+    );
+  }
+});
+
+test('the corner index wins over card size as columns grow', () => {
+  // More cards in the tallest column means a tighter fan; the card must shrink
+  // instead of hiding the index. Legibility is not negotiable.
+  let previous = Infinity;
+  for (const maxN of [7, 8, 10, 13, 20]) {
+    const l = computeLayout({ vw: 1440, vh: 700, columnLengths: [maxN, 7, 5, 4, 4, 4, 4, 4] });
+    assert.ok(l.strip >= l.cardH * CORNER_INDEX_H - 1, `maxN ${maxN}: strip ${l.strip}/${l.cardH}`);
+    assert.ok(l.cardW <= previous, `maxN ${maxN}: card grew from ${previous} to ${l.cardW}`);
+    const bottom = l.tableauY + l.cardH + (maxN - 1) * l.strip;
+    assert.ok(bottom <= 700, `maxN ${maxN}: column ends at ${bottom}`);
+    previous = l.cardW;
+  }
 });

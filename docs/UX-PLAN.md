@@ -69,8 +69,9 @@ the presentation layer only.
   from one `resize()` calculation: card width = largest size that fits 8 columns plus
   gutters in the viewport. Single source of truth for geometry.
 - **Dynamic tableau offset**: `min(base_offset, available_height / max_cards)` with a
-  minimum visible strip (~18 px, enough for the corner index). If the column still does
-  not fit, compress further down to the strip minimum.
+  minimum visible strip of `CORNER_INDEX_H` of the card height (~22 %), taken from the
+  card face geometry so rank and suit are always readable. If the column still does not
+  fit, shrink the card — never the index.
 - Keep the Windows look: felt green with a subtle noise/vignette, bevelled toolbar
   buttons, `Segoe UI`/`Tahoma`, the classic card back pattern.
 
@@ -139,6 +140,11 @@ Phases 1–2 are the ones that fix the "unusable" part; 3+ are the "feels native
 - [x] SVG card faces; verify rank/suit/pip counts for all 52 cards.
 - [x] CSS-variable geometry + `fitBoard()` on resize; 8 columns always fit.
 - [x] Dynamic tableau overlap with a minimum visible strip.
+- [x] The fan minimum is the corner index, not a percentage: `CORNER_INDEX_H` from
+      `core/cards.js` (~22 % of the card) drives `stripMin`, and the card shrinks rather
+      than the fan. Fixed after the 1366×768 / 1280×720 windows showed covered cards with
+      a clipped rank and no suit; guarded by `layout.test.js` and the
+      "covered cards expose rank and suit" check in `scripts/visual_check.py`.
 - [x] Responsive check at 1280×720, 1440×900, 1920×1080, 390×844 (mobile portrait).
 - [x] Acceptance: `visual_check.py` layout section 4/4 PASS at every viewport; no
       horizontal or vertical scrolling; every card fully visible; at least 20 cards in a
