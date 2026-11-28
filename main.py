@@ -1,3 +1,5 @@
+import asyncio
+import os
 import random
 from typing import List, Optional, Tuple
 
@@ -11,6 +13,20 @@ from pydantic import BaseModel
 # to the full move_card signature.
 # ---------------------------------------------------------------------------
 MoveKey = Tuple[str, int, str, int]
+
+# Engine tracing is off unless FREECELL_DEBUG is set.  The old unconditional
+# prints made a 30-line wall of noise per move in the server log.
+_DEBUG = bool(os.environ.get("FREECELL_DEBUG"))
+
+
+def _debug(*args, **kwargs):
+    if _DEBUG:
+        print(*args, **kwargs)
+
+
+# Serialises mutations of the single in-memory game (auto-play + user move +
+# a second browser tab can otherwise interleave and corrupt the state).
+_lock = asyncio.Lock()
 
 app = FastAPI(title="FreeCell Web App")
 
@@ -49,6 +65,12 @@ class GameState:
         # Undo/redo history: each entry is a full state snapshot
         self._history: list = []
         self._redo_stack: list = []
+        # Deal identity (Windows FreeCell "Game #"): the seed is the number.
+        self.game_number: int = 0
+        self.seed: int = 0
+        # Moves performed by the most recent action, in order.  Each entry is
+        # a dict: source_type, source_idx, target_type, target_idx, card_ids.
+        self.last_moves: list = []
 
     def _snapshot(self) -> dict:
         """Return a deep copy of the current state for undo history."""
@@ -146,20 +168,30 @@ class GameState:
         for card_id in card_ids_to_remove:
             self.active_selection.discard(card_id)
 
-    def deal(self):
-        """Deal a new game: shuffle deck, distribute to 8 tableau columns."""
+    def deal(self, seed: Optional[int] = None):
+        """Deal a new game.
+
+        The seed doubles as the Windows-style "Game #": the same seed always
+        produces the same layout, which makes deals shareable and replayable.
+        """
         self.tableau = [[] for _ in range(8)]
         self.free_cells = [None, None, None, None]
         self.foundations = [[], [], [], []]
         self.suit_to_foundation = {}
         self._history = []
         self._redo_stack = []
+        self.last_moves = []
+
+        if seed is None:
+            seed = random.randrange(1, 1_000_001)
+        self.seed = int(seed)
+        self.game_number = self.seed
 
         deck = []
         for suit in Card.SUITS:
             for rank in Card.RANKS:
                 deck.append(Card(suit, rank))
-        random.shuffle(deck)
+        random.Random(self.seed).shuffle(deck)
 
         col = 0
         for card in deck:
@@ -175,9 +207,37 @@ class GameState:
         """Check if a card by ID is currently selected"""
         return card_id in self.active_selection
 
+    def _note_move(self, source_type, source_idx, target_type, target_idx, card_ids):
+        """Record an executed mutation so the UI can animate it step by step."""
+        self.last_moves.append(
+            {
+                "source_type": source_type,
+                "source_idx": source_idx,
+                "target_type": target_type,
+                "target_idx": target_idx,
+                "card_ids": list(card_ids),
+            }
+        )
+
+    def collapse_history(self, mark: int):
+        """Collapse every snapshot taken since *mark* into a single undo step.
+
+        A user action can trigger several internal moves (the auto-play
+        cascade).  The user expects one Ctrl+Z to undo the whole action, so the
+        API marks the history length before the action and collapses the rest.
+        """
+        if mark < 0 or mark >= len(self._history):
+            return
+        if len(self._history) > mark + 1:
+            self._history = self._history[:mark] + [self._history[mark]]
+            self._redo_stack.clear()
+
     def get_state(self):
         """Return serializable game state."""
         return {
+            "gameNumber": self.game_number,
+            "seed": self.seed,
+            "moveCount": len(self._history),
             "freeCells": [c.to_dict() if c else None for c in self.free_cells],
             "foundations": [[c.to_dict() for c in col] for col in self.foundations],
             "tableau": [[c.to_dict() for c in col] for col in self.tableau],
@@ -209,7 +269,7 @@ class GameState:
         9. Cannot move from empty source or to invalid target
         STACK MOVE RULE: Max cards movable = (free_cells + 1) * 2^(empty_columns)
         """
-        print(
+        _debug(
             f"DEBUG move_card: source_type={source_type}, source_idx={source_idx}, "
             f"target_type={target_type}, target_idx={target_idx}, num_cards={num_cards}"
         )
@@ -238,27 +298,27 @@ class GameState:
 
         if source_type == "freecell":
             if source_idx < 0 or source_idx >= 4 or not self.free_cells[source_idx]:
-                print(
+                _debug(
                     f"DEBUG: freecell source validation failed: idx={source_idx}, cell={self.free_cells[source_idx] if 0 <= source_idx < 4 else 'out of range'}"
                 )
                 return False
             source_card = self.free_cells[source_idx]
             source_cards = [source_card]
-            print(f"DEBUG: freecell source OK: card={source_card.id if source_card else None}")
+            _debug(f"DEBUG: freecell source OK: card={source_card.id if source_card else None}")
 
         elif source_type == "tableau":
             if source_idx < 0 or source_idx >= 8 or not self.tableau[source_idx]:
-                print(
+                _debug(
                     f"DEBUG: tableau source validation failed: idx={source_idx}, col={self.tableau[source_idx] if 0 <= source_idx < 8 else 'out of range'}"
                 )
                 return False
             col = self.tableau[source_idx]
             if num_cards > len(col):
-                print(f"DEBUG: num_cards > len(col): num_cards={num_cards}, len(col)={len(col)}")
+                _debug(f"DEBUG: num_cards > len(col): num_cards={num_cards}, len(col)={len(col)}")
                 return False
             source_cards = col[-num_cards:]
             source_card = source_cards[0] if num_cards > 1 else source_cards[-1]
-            print(
+            _debug(
                 f"DEBUG: tableau source OK: source_cards={[c.id for c in source_cards]}, "
                 f"source_card={source_card.id if source_card else None} (checking this card against target)"
             )
@@ -267,18 +327,18 @@ class GameState:
             # Rule: Cards cannot be pulled back from foundations.
             # This is a core FreeCell rule -- once a card is placed on a
             # foundation, it must stay there.
-            print("DEBUG: foundation source rejected: cards cannot leave foundations")
+            _debug("DEBUG: foundation source rejected: cards cannot leave foundations")
             return False
 
         else:
-            print(f"DEBUG: invalid source_type={source_type}")
+            _debug(f"DEBUG: invalid source_type={source_type}")
             return False
 
         if source_card is None:
-            print("DEBUG: source_card is None after source validation")
+            _debug("DEBUG: source_card is None after source validation")
             return False
         if not source_cards:
-            print("DEBUG: source_cards is empty after source validation")
+            _debug("DEBUG: source_cards is empty after source validation")
             return False
 
         # Validate target and execute move.
@@ -295,14 +355,14 @@ class GameState:
         # Validate target and execute move
         if target_type == "freecell":
             if target_idx < 0 or target_idx >= 4 or self.free_cells[target_idx]:
-                print(
+                _debug(
                     f"DEBUG: freecell target validation failed: idx={target_idx}, cell={self.free_cells[target_idx] if 0 <= target_idx < 4 else 'out of range'}"
                 )
                 return False  # Free cell must be empty
             if num_cards != 1:
-                print(f"DEBUG: freecell target: num_cards != 1: num_cards={num_cards}")
+                _debug(f"DEBUG: freecell target: num_cards != 1: num_cards={num_cards}")
                 return False  # Can only move one card to free cell
-            print(f"DEBUG: freecell target OK, moving card {source_card.id}")
+            self._note_move(source_type, source_idx, "freecell", target_idx, [source_card.id])
             _save_snapshot()
             self.free_cells[target_idx] = source_card
             if source_type == "tableau":
@@ -315,26 +375,26 @@ class GameState:
 
         elif target_type == "tableau":
             if target_idx < 0 or target_idx >= 8:
-                print(f"DEBUG: tableau target validation failed: idx={target_idx}")
+                _debug(f"DEBUG: tableau target validation failed: idx={target_idx}")
                 return False
             target_col = self.tableau[target_idx]
             target_top = top_card(target_col)
-            print(f"DEBUG: tableau target: target_top={target_top.id if target_top else None}")
+            _debug(f"DEBUG: tableau target: target_top={target_top.id if target_top else None}")
 
             if not target_top:
-                print("DEBUG: tableau target is empty, skip color/rank check")
+                _debug("DEBUG: tableau target is empty, skip color/rank check")
                 pass
             else:
                 if source_card and source_card.color == target_top.color:
-                    print(
+                    _debug(
                         f"DEBUG: color check failed: source={source_card.color if source_card else None}, target={target_top.color if target_top else None}"
                     )
                     return False
                 if source_card and not is_one_less(source_card.rank, target_top.rank):
-                    print(
+                    _debug(
                         f"DEBUG: rank check failed: source_rank={source_card.rank if source_card else None}, target_rank={target_top.rank if target_top else None}"
                     )
-                    print(
+                    _debug(
                         f"DEBUG: is_one_less({source_card.rank if source_card else None}, {target_top.rank if target_top else None}) = {is_one_less(source_card.rank, target_top.rank) if source_card and target_top else 'N/A'}"
                     )
                     return False
@@ -345,15 +405,15 @@ class GameState:
                     current_card = source_cards[i]
                     next_card = source_cards[i + 1]
                     if current_card is None or next_card is None:
-                        print("DEBUG: stack consistency failed: found None in source_cards")
+                        _debug("DEBUG: stack consistency failed: found None in source_cards")
                         return False
                     if current_card.color == next_card.color:
-                        print(
+                        _debug(
                             f"DEBUG: stack consistency failed: same color between {current_card.id} and {next_card.id}"
                         )
                         return False
                     if not is_one_less(next_card.rank, current_card.rank):
-                        print(
+                        _debug(
                             f"DEBUG: stack consistency failed: rank mismatch between {next_card.id} (rank {next_card.rank}) and {current_card.id} (rank {current_card.rank})"
                         )
                         return False
@@ -363,15 +423,19 @@ class GameState:
                     1 for i, col in enumerate(self.tableau) if i != source_idx and i != target_idx and not col
                 )
                 max_cards = (free_cell_count + 1) * (2**empty_col_count)
-                print(
+                _debug(
                     f"DEBUG: stack move validation: num_cards={num_cards}, free_cell_count={free_cell_count}, empty_col_count={empty_col_count}, max_cards={max_cards}"
                 )
                 if num_cards > max_cards:
-                    print(f"DEBUG: stack move failed: num_cards={num_cards} > max_cards={max_cards}")
+                    _debug(f"DEBUG: stack move failed: num_cards={num_cards} > max_cards={max_cards}")
                     return False
 
-            print(
-                f"DEBUG: all checks passed, moving {num_cards} card(s) from {source_type} {source_idx} to tableau {target_idx}"
+            self._note_move(
+                source_type,
+                source_idx,
+                "tableau",
+                target_idx,
+                [c.id for c in source_cards if c is not None],
             )
             _save_snapshot()
             if source_type == "tableau":
@@ -405,6 +469,7 @@ class GameState:
                 if not is_one_more(source_card.rank, f_col[-1].rank):
                     return False
 
+            self._note_move(source_type, source_idx, "foundation", target_idx, [source_card.id])
             _save_snapshot()
             if source_type == "tableau":
                 self.tableau[source_idx].pop()
@@ -417,6 +482,162 @@ class GameState:
             return True
 
         return False
+
+    def suggest_move(self) -> Optional[dict]:
+        """Return one concrete, legal, sensible move for the Hint button.
+
+        Priority: a safe foundation move, then a move that empties or shortens
+        a column, then any tableau move, then parking a card in a free cell.
+        """
+        if self.is_win():
+            return None
+
+        foundation_ranks = self._get_foundation_top_ranks()
+
+        # 1. Safe foundation move (free cells first, they are the cheapest).
+        for cell_idx, card in enumerate(self.free_cells):
+            if card and self._is_safe_to_found(card, foundation_ranks):
+                return {
+                    "source_type": "freecell",
+                    "source_idx": cell_idx,
+                    "target_type": "foundation",
+                    "target_idx": self.suit_to_foundation[card.suit],
+                    "num_cards": 1,
+                    "card_ids": [card.id],
+                    "reason": f"{card.rank} of {card.suit} can safely go home",
+                }
+        for col_idx, col in enumerate(self.tableau):
+            if col and self._is_safe_to_found(col[-1], foundation_ranks):
+                card = col[-1]
+                return {
+                    "source_type": "tableau",
+                    "source_idx": col_idx,
+                    "target_type": "foundation",
+                    "target_idx": self.suit_to_foundation[card.suit],
+                    "num_cards": 1,
+                    "card_ids": [card.id],
+                    "reason": f"{card.rank} of {card.suit} can safely go home",
+                }
+
+        def max_stack(col_idx: int) -> int:
+            """Length of the longest movable sequence at the top of a column."""
+            col = self.tableau[col_idx]
+            if not col:
+                return 0
+            n = 1
+            ranks = Card.RANKS
+            while n < len(col):
+                upper = col[-n]
+                lower = col[-n - 1]
+                if upper.color == lower.color:
+                    break
+                if ranks.index(upper.rank) != ranks.index(lower.rank) - 1:
+                    break
+                n += 1
+            cell_space = sum(1 for c in self.free_cells if c is None)
+            empty_cols = sum(1 for i, c in enumerate(self.tableau) if not c and i != col_idx)
+            return min(n, (cell_space + 1) * (2**empty_cols))
+
+        # 2. Tableau -> tableau moves that expose a card or empty a column.
+        best = None
+        best_score = -1
+        for src in range(8):
+            col = self.tableau[src]
+            if not col:
+                continue
+            run = max_stack(src)
+            if run == 0:
+                continue
+            card = col[-run]
+            for dst in range(8):
+                if dst == src:
+                    continue
+                target = self.tableau[dst]
+                if target:
+                    top = target[-1]
+                    if card.color == top.color:
+                        continue
+                    if Card.RANKS.index(card.rank) != Card.RANKS.index(top.rank) - 1:
+                        continue
+                    score = run + (3 if len(col) == run else 0)
+                else:
+                    if run == len(col) and len(col) == 1:
+                        continue
+                    score = run + (5 if len(col) == run else 1)
+                if score > best_score:
+                    best_score = score
+                    best = {
+                        "source_type": "tableau",
+                        "source_idx": src,
+                        "target_type": "tableau",
+                        "target_idx": dst,
+                        "num_cards": run,
+                        "card_ids": [c.id for c in col[-run:]],
+                        "reason": f"move {card.rank} of {card.suit} to column {dst + 1}",
+                    }
+        if best:
+            return best
+
+        # 3. Park a tableau card in a free cell (prefer one covering an Ace).
+        free_idx = next((i for i, c in enumerate(self.free_cells) if c is None), None)
+        if free_idx is not None:
+            for col_idx, col in enumerate(self.tableau):
+                if not col:
+                    continue
+                card = col[-1]
+                covers_ace = any(c.rank == "A" for c in col[:-1])
+                if covers_ace:
+                    return {
+                        "source_type": "tableau",
+                        "source_idx": col_idx,
+                        "target_type": "freecell",
+                        "target_idx": free_idx,
+                        "num_cards": 1,
+                        "card_ids": [card.id],
+                        "reason": f"free the {card.rank} of {card.suit} to unblock an Ace",
+                    }
+            for col_idx, col in enumerate(self.tableau):
+                if not col:
+                    continue
+                card = col[-1]
+                return {
+                    "source_type": "tableau",
+                    "source_idx": col_idx,
+                    "target_type": "freecell",
+                    "target_idx": free_idx,
+                    "num_cards": 1,
+                    "card_ids": [card.id],
+                    "reason": f"park {card.rank} of {card.suit} in a free cell",
+                }
+
+        # 4. Free cell -> tableau.
+        for cell_idx, card in enumerate(self.free_cells):
+            if not card:
+                continue
+            for dst in range(8):
+                col = self.tableau[dst]
+                if not col:
+                    return {
+                        "source_type": "freecell",
+                        "source_idx": cell_idx,
+                        "target_type": "tableau",
+                        "target_idx": dst,
+                        "num_cards": 1,
+                        "card_ids": [card.id],
+                        "reason": f"move {card.rank} of {card.suit} to column {dst + 1}",
+                    }
+                top = col[-1]
+                if card.color != top.color and Card.RANKS.index(card.rank) == Card.RANKS.index(top.rank) - 1:
+                    return {
+                        "source_type": "freecell",
+                        "source_idx": cell_idx,
+                        "target_type": "tableau",
+                        "target_idx": dst,
+                        "num_cards": 1,
+                        "card_ids": [card.id],
+                        "reason": f"move {card.rank} of {card.suit} to column {dst + 1}",
+                    }
+        return None
 
     def _get_foundation_top_ranks(self) -> dict:
         """Return a dict mapping suit -> current top rank index (0-12), or -1 if empty."""
@@ -1190,50 +1411,127 @@ game = GameState()
 # ----------------------
 
 
+class DealRequest(BaseModel):
+    seed: Optional[int] = None
+
+
 class MoveRequest(BaseModel):
     source_type: str  # 'freecell', 'tableau', 'foundation'
     source_idx: int
     target_type: str  # 'freecell', 'tableau', 'foundation'
     target_idx: int
     num_cards: int = 1  # For tableau stacks
+    auto_play: bool = True  # run the safe foundation cascade server-side
+
+
+class RestoreRequest(BaseModel):
+    freeCells: list  # noqa: N815 - mirrors the JSON state shape
+    foundations: list
+    tableau: list
+    gameNumber: int = 0  # noqa: N815 - mirrors the JSON state shape
+    seed: int = 0
+
+
+def _cards_from(data) -> List[Card]:
+    cards = []
+    for item in data or []:
+        if not item:
+            continue
+        cards.append(Card(item["suit"], item["rank"]))
+    return cards
+
+
+def _state_with_moves(payload: dict) -> dict:
+    state = game.get_state()
+    state.update(payload)
+    return state
 
 
 @app.post("/api/deal")
-async def deal_game():
-    """Deal a new game."""
-    game.deal()
-    return game.get_state()
+async def deal_game(req: Optional[DealRequest] = None):
+    """Deal a new game, optionally from a reproducible seed / game number."""
+    async with _lock:
+        game.deal(req.seed if req else None)
+        return game.get_state()
 
 
 @app.post("/api/move")
 async def make_move(req: MoveRequest):
-    """Make a move. Returns new state if valid, error if invalid."""
+    """Make a move. Returns the new state plus every internal step taken."""
     valid_types = {"freecell", "tableau", "foundation"}
     if req.source_type not in valid_types or req.target_type not in valid_types:
         raise HTTPException(400, "Invalid source/target type")
 
-    success = game.move_card(req.source_type, req.source_idx, req.target_type, req.target_idx, req.num_cards)
+    async with _lock:
+        mark = len(game._history)
+        game.last_moves = []
+        success = game.move_card(req.source_type, req.source_idx, req.target_type, req.target_idx, req.num_cards)
+        if not success:
+            game.last_moves = []
+            raise HTTPException(400, "Invalid move")
 
-    if not success:
-        raise HTTPException(400, "Invalid move")
+        if req.auto_play:
+            # Safe foundation cascade, then finish the game if it is now
+            # trivially solvable (no decisions left).
+            game.partial_resolve()
+            if game.can_dummy_resolve():
+                game.dummy_resolve()
 
-    return game.get_state()
+        steps = list(game.last_moves)
+        game.last_moves = []
+        game.collapse_history(mark)
+        for i, step in enumerate(steps):
+            step["auto"] = i > 0
+        return _state_with_moves({"moves": steps})
 
 
 @app.post("/api/undo")
 async def undo_move():
-    """Undo the last move. Returns new state if successful."""
-    if not game.undo():
-        raise HTTPException(400, "Nothing to undo")
-    return game.get_state()
+    """Undo the last user action (auto-play cascade included)."""
+    async with _lock:
+        if not game.undo():
+            raise HTTPException(400, "Nothing to undo")
+        return game.get_state()
 
 
 @app.post("/api/redo")
 async def redo_move():
-    """Redo the last undone move. Returns new state if successful."""
-    if not game.redo():
-        raise HTTPException(400, "Nothing to redo")
-    return game.get_state()
+    """Redo the last undone action."""
+    async with _lock:
+        if not game.redo():
+            raise HTTPException(400, "Nothing to redo")
+        return game.get_state()
+
+
+@app.get("/api/hint")
+async def hint():
+    """Return one concrete recommended move, plus a human-readable reason."""
+    async with _lock:
+        move = game.suggest_move()
+        if not move:
+            return {"move": None, "message": "No legal moves left."}
+        return {"move": move, "message": move.get("reason", "")}
+
+
+@app.post("/api/restore")
+async def restore(req: RestoreRequest):
+    """Restore a saved position (used by the browser's session resume)."""
+    async with _lock:
+        free = _cards_from(req.freeCells)
+        game.free_cells = [free[i] if i < len(free) else None for i in range(4)]
+        game.foundations = [_cards_from(col) for col in req.foundations]
+        while len(game.foundations) < 4:
+            game.foundations.append([])
+        game.tableau = [_cards_from(col) for col in req.tableau]
+        while len(game.tableau) < 8:
+            game.tableau.append([])
+        game.suit_to_foundation = {suit: i for i, suit in enumerate(Card.SUITS)}
+        game._history = []
+        game._redo_stack = []
+        game.last_moves = []
+        game.game_number = req.gameNumber
+        game.seed = req.seed
+        return game.get_state()
 
 
 @app.post("/api/reset")
