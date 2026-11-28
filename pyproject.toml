@@ -1,12 +1,16 @@
 [project]
 name = "freecell"
-version = "0.1.0"
+version = "1.0.0"
 description = "Web-based FreeCell Solitaire game"
 requires-python = ">=3.13"
 dependencies = [
     "fastapi>=0.136.1",
     "uvicorn>=0.46.0",
 ]
+
+[project.urls]
+Homepage = "https://github.com/elmuz/freecell"
+Issues = "https://github.com/elmuz/freecell/issues"
 
 [dependency-groups]
 dev = [
