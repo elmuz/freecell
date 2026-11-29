@@ -370,6 +370,6 @@ Where the evidence lives:
   default, `{"enabled":true}` with `FREECELL_DB` + a volume, and `400` for an
   unwon submission.
 
-Known loose end at that commit: `pyproject.toml` and `APP_VERSION` still say
-`2.0.1`, so `X-App-Version` on the `edge` image reports the old version. The
-release step - bump to `2.1.0` and tag `v2.1.0` - publishes the versioned tags.
+Released as **2.1.0**: `APP_VERSION` is now read from `pyproject.toml`, so
+`/api/health` and `X-App-Version` cannot drift from the declared version, and
+tag `v2.1.0` publishes the versioned image tags.

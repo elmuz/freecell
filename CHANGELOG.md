@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [2.1.0] - 2026-11-29
+
 ### Added
 
 - **Optional server-side records** (`FREECELL_DB`, off by default). A finished

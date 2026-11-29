@@ -2,6 +2,8 @@ import os
 import random
 import threading
 import time
+import tomllib
+from pathlib import Path
 from typing import List, Optional, Tuple
 
 from fastapi import FastAPI, HTTPException, Request
@@ -27,6 +29,24 @@ _DEBUG = bool(os.environ.get("FREECELL_DEBUG"))
 def _debug(*args, **kwargs):
     if _DEBUG:
         print(*args, **kwargs)
+
+
+def _app_version(path: Optional[Path] = None) -> str:
+    """The release version, read from pyproject.toml: one source of truth.
+
+    A stripped image without pyproject.toml reports ``0.0.0+unknown`` instead of
+    a plausible-looking lie, because ``/api/health`` and ``X-App-Version`` exist
+    precisely to answer "which build is serving this?".
+    """
+    source = path or Path(__file__).with_name("pyproject.toml")
+    try:
+        data = tomllib.loads(source.read_text(encoding="utf-8"))
+        return str(data["project"]["version"])
+    except (OSError, KeyError, TypeError, ValueError):
+        return "0.0.0+unknown"
+
+
+APP_VERSION = _app_version()
 
 
 app = FastAPI(title="FreeCell Web App", docs_url=None, redoc_url=None, openapi_url=None)
@@ -1420,8 +1440,6 @@ class GameState:
 # This is what makes one deployment safe for several people: two browsers, two
 # tabs or two replicas never share a board, and a restart costs nothing.
 # ---------------------------------------------------------------------------
-
-APP_VERSION = "2.0.1"
 
 MAX_ACTIONS = 400  # user actions per request; a full game needs well under 200
 MAX_AUTO_STEPS = 60  # auto-play cascade recorded per user action

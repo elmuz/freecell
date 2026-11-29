@@ -251,6 +251,25 @@ def test_health_has_no_state_and_matches_the_project_version(client):
     assert main.APP_VERSION == version
 
 
+def test_app_version_is_read_from_the_project_file(tmp_path):
+    source = tmp_path / "pyproject.toml"
+    source.write_text('[project]\nname = "freecell"\nversion = "9.9.9"\n')
+    assert main._app_version(source) == "9.9.9"
+
+
+def test_app_version_never_invents_a_release(tmp_path):
+    """A stripped image must say "unknown", not a version it cannot back up."""
+    assert main._app_version(tmp_path / "missing.toml") == "0.0.0+unknown"
+
+    no_version = tmp_path / "no-version.toml"
+    no_version.write_text('[project]\nname = "freecell"\n')
+    assert main._app_version(no_version) == "0.0.0+unknown"
+
+    broken = tmp_path / "broken.toml"
+    broken.write_text("this is not toml [[[")
+    assert main._app_version(broken) == "0.0.0+unknown"
+
+
 def test_no_endpoint_keeps_a_game_between_requests():
     """No module-level board: grep the module for the thing we removed."""
     source = (ROOT / "main.py").read_text()
