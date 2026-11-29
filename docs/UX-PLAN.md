@@ -75,17 +75,20 @@ Baseline (`a2e87ce`) → now, at 1280×720, 1440×900, 1920×1080 and 390×844:
 - **Animation speed is on/off**, not a slider.
 - **No axe-core run.** Cards and piles have ARIA labels and the board is
   keyboard-operable (exercised by the audit), but no formal a11y scan runs.
-- **The browser audit is local-only.** `make visual-check` needs Playwright and
-  a Chromium binary; CI stops at lint, unit tests and the image build.
+- **The browser audit has its own CI job, not a `make test` dependency.**
+  `make visual-check` still needs Playwright and Chromium locally; CI installs
+  both in a separate `browser` job so the default test target stays fast and
+  offline. Screenshots are uploaded as artifacts on failure and on success.
 
 ## Open ideas
 
 Ordered by value, with acceptance criteria, so a future session can pick one
 up:
 
-1. **Run the browser audit in CI** (headless Chromium, `--with-deps`).
-   Done when `make visual-check` runs in a workflow and a layout regression
-   fails the build.
+1. ~~**Run the browser audit in CI**~~ — **done.** The `browser` job in
+   `.github/workflows/ci.yml` installs pinned Playwright + Chromium, runs the
+   audit (including the records UI), writes the tail to the job summary and
+   uploads `.artifacts/` as `browser-audit`.
 2. **Split `main.py`** into `freecell/engine.py`, `freecell/solvability.py`,
    `freecell/api.py`. Done when tests import from modules and the API surface
    is unchanged.

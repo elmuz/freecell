@@ -23,6 +23,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- CI runs the Chromium audit in its own `browser` job (pinned Playwright,
+  screenshots as an artifact, audit tail in the job summary), so a layout or
+  interaction regression fails the build instead of waiting for someone to run
+  `make visual-check`. `make test` stays dependency-free.
 - `compose.yaml` declares a `freecell-data` volume and passes `FREECELL_DB`
   through; it stays empty unless records are enabled. With records on, the
   deployment is one replica again — documented in `DEPLOYMENT.md`, which also
