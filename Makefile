@@ -1,4 +1,4 @@
-.PHONY: run test test-backend test-frontend visual-check lint format type-check check image smoke clean
+.PHONY: run test test-backend test-frontend visual-check bench lint format type-check check image smoke clean
 
 # Run development server
 run:
@@ -18,6 +18,10 @@ test-frontend:
 # Render the app headless, drive real input, audit geometry, save screenshots
 visual-check:
 	uv run --with playwright python scripts/visual_check.py
+
+# How good is the hint? Win rate over seeded deals following it blindly
+bench:
+	uv run python scripts/bench_hints.py --seeds 300
 
 # Build the container image
 image:
