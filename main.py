@@ -35,6 +35,21 @@ app = FastAPI(title="FreeCell Web App")
 # ----------------------
 
 
+def move_capacity(
+    free_cells: List[Optional["Card"]], tableau: List[List["Card"]], source_idx: int, target_idx: int
+) -> int:
+    """How many cards one stack move may carry, in the engine's own rule.
+
+    Free cells and *spare* columns are the storage; the source and the
+    destination are not storage. This used to be written twice - once here and
+    once in ``suggest_move`` which forgot to exclude the destination - so a
+    hint could ask for up to twice what ``move_card`` accepts.
+    """
+    free = sum(1 for card in free_cells if card is None)
+    empty = sum(1 for i, col in enumerate(tableau) if not col and i != source_idx and i != target_idx)
+    return (free + 1) * (2**empty)
+
+
 class Card:
     SUITS = ["hearts", "diamonds", "clubs", "spades"]
     RANKS = ["A", "2", "3", "4", "5", "6", "7", "8", "9", "10", "J", "Q", "K"]
@@ -418,14 +433,8 @@ class GameState:
                         )
                         return False
 
-                free_cell_count = sum(1 for c in self.free_cells if c is None)
-                empty_col_count = sum(
-                    1 for i, col in enumerate(self.tableau) if i != source_idx and i != target_idx and not col
-                )
-                max_cards = (free_cell_count + 1) * (2**empty_col_count)
-                _debug(
-                    f"DEBUG: stack move validation: num_cards={num_cards}, free_cell_count={free_cell_count}, empty_col_count={empty_col_count}, max_cards={max_cards}"
-                )
+                max_cards = move_capacity(self.free_cells, self.tableau, source_idx, target_idx)
+                _debug(f"DEBUG: stack move validation: num_cards={num_cards}, max_cards={max_cards}")
                 if num_cards > max_cards:
                     _debug(f"DEBUG: stack move failed: num_cards={num_cards} > max_cards={max_cards}")
                     return False
@@ -519,8 +528,8 @@ class GameState:
                     "reason": f"{card.rank} of {card.suit} can safely go home",
                 }
 
-        def max_stack(col_idx: int) -> int:
-            """Length of the longest movable sequence at the top of a column."""
+        def max_stack(col_idx: int, dst_idx: int) -> int:
+            """Longest run at the top of a column that can move to *dst_idx*."""
             col = self.tableau[col_idx]
             if not col:
                 return 0
@@ -534,9 +543,7 @@ class GameState:
                 if ranks.index(upper.rank) != ranks.index(lower.rank) - 1:
                     break
                 n += 1
-            cell_space = sum(1 for c in self.free_cells if c is None)
-            empty_cols = sum(1 for i, c in enumerate(self.tableau) if not c and i != col_idx)
-            return min(n, (cell_space + 1) * (2**empty_cols))
+            return min(n, move_capacity(self.free_cells, self.tableau, col_idx, dst_idx))
 
         # 2. Tableau -> tableau moves that expose a card or empty a column.
         best = None
@@ -545,13 +552,11 @@ class GameState:
             col = self.tableau[src]
             if not col:
                 continue
-            run = max_stack(src)
-            if run == 0:
-                continue
-            card = col[-run]
             for dst in range(8):
                 if dst == src:
                     continue
+                run = max_stack(src, dst)
+                card = col[-run]
                 target = self.tableau[dst]
                 if target:
                     top = target[-1]
