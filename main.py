@@ -1418,7 +1418,7 @@ class GameState:
 # tabs or two replicas never share a board, and a restart costs nothing.
 # ---------------------------------------------------------------------------
 
-APP_VERSION = "2.0.0"
+APP_VERSION = "2.0.1"
 
 MAX_ACTIONS = 400  # user actions per request; a full game needs well under 200
 MAX_AUTO_STEPS = 60  # auto-play cascade recorded per user action
@@ -1755,6 +1755,15 @@ CSP = (
     "connect-src 'self'; font-src 'self'; media-src 'none'; object-src 'none'; "
     "frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
 )
+# The app has no build step, so asset URLs are not content-hashed. Anything a
+# browser caches heuristically (ETag + Last-Modified with no Cache-Control is
+# enough for that) can then survive an upgrade and talk to a newer API with the
+# older protocol: every move comes back 422. `no-cache` forces a revalidation,
+# which the ETag answers with a 304 - a few hundred bytes, and no stale clients.
+CACHE_HEADERS = {
+    "Cache-Control": "no-cache",
+}
+
 SECURITY_HEADERS = {
     "Content-Security-Policy": CSP,
     "X-Content-Type-Options": "nosniff",
@@ -1805,8 +1814,11 @@ async def _guard(request: Request, call_next):
             return JSONResponse({"detail": "too many requests"}, status_code=429, headers={"Retry-After": "5"})
 
     response = await call_next(request)
-    for name, value in SECURITY_HEADERS.items():
-        response.headers.setdefault(name, value)
+    for headers in (CACHE_HEADERS, SECURITY_HEADERS):
+        for name, value in headers.items():
+            response.headers.setdefault(name, value)
+    # Lets `curl -I` answer "which version is actually serving this?".
+    response.headers.setdefault("X-App-Version", APP_VERSION)
     https = request.url.scheme == "https" or (
         TRUST_PROXY and request.headers.get("x-forwarded-proto", "").split(",")[0].strip() == "https"
     )

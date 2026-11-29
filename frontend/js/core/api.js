@@ -28,6 +28,13 @@ async function request(path, { method = 'GET', body } = {}) {
     } catch {
       /* non-JSON error body */
     }
+    // 422 means "this is not a request I understand", which for a same-origin
+    // client means the page and the server disagree about the protocol - the
+    // page was loaded before an upgrade. Saying "illegal move" would send the
+    // player hunting for a rules bug that does not exist.
+    if (response.status === 422) {
+      message = 'This page is out of date — reload it to keep playing.';
+    }
     throw new ApiError(message, response.status);
   }
   return response.json();

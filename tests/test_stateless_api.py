@@ -193,6 +193,34 @@ def test_security_headers_are_sent_with_pages_and_api(client):
         assert headers["referrer-policy"] == "no-referrer"
 
 
+def test_static_assets_and_pages_must_be_revalidated(client):
+    """A stale page speaks the old protocol and every move comes back 422."""
+    for path in ("/", "/js/core/store.js", "/js/core/api.js", "/css/app.css"):
+        response = client.get(path)
+        assert response.status_code == 200, path
+        assert response.headers["cache-control"] == "no-cache", path
+
+
+def test_every_response_advertises_the_running_version(client):
+    assert client.get("/api/health").headers["x-app-version"] == main.APP_VERSION
+    assert client.get("/").headers["x-app-version"] == main.APP_VERSION
+
+
+def test_a_v1_move_payload_is_a_validation_error(client):
+    """The failure mode that made a stale tab report every move as illegal."""
+    v1_move = {
+        "source_type": "tableau",
+        "source_idx": 0,
+        "target_type": "freecell",
+        "target_idx": 0,
+        "num_cards": 1,
+        "auto_play": True,
+    }
+    response = client.post("/api/move", json=v1_move)
+    assert response.status_code == 422
+    assert any(error["loc"] == ["body", "seed"] for error in response.json()["detail"])
+
+
 def test_forwarded_for_is_only_believed_when_asked(monkeypatch, client):
     monkeypatch.setattr(main, "_hits", {})
     monkeypatch.setattr(main, "RATE_LIMIT", 1)

@@ -140,6 +140,7 @@ local runs.
 | --- | --- |
 | Pull denied / 404 | The GHCR package is private. Make it public in the package settings once; future tags inherit it. |
 | `429 too many requests` behind a proxy | `FREECELL_TRUST_PROXY=1` is unset, so every player shares one bucket. |
+| Every move says "out of date — reload", or `422` in the network tab | The page was loaded before an upgrade and is still running the old JavaScript. Hard-reload once (`Ctrl+Shift+R`). Since 2.0.1 responses carry `Cache-Control: no-cache`, so this cannot survive a normal reload. |
 | `422` with `extra_forbidden` | A client still sends the v1 board instead of `{seed, steps}`. Hard-refresh the page. |
 | A game "disappears" after a reload | That tab's `sessionStorage` is gone (new tab, private window, cleared storage). Settings and statistics survive in `localStorage`. |
 | Board is blank, `/api/health` answers | The `frontend/` tree was not copied next to `main.py` in the image build. |

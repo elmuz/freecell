@@ -6,6 +6,33 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [2.0.1] - 2026-11-29
+
+Fixes the upgrade path for a tab that was already open: after 2.0.0 deployed,
+every move in a stale page was refused with `422` and reported as an invalid
+move, because the browser kept the 1.0.0 JavaScript (the static files were
+served with `ETag`/`Last-Modified` and no `Cache-Control`, which is enough for
+heuristic caching).
+
+### Fixed
+
+- Every response is sent with `Cache-Control: no-cache`, so the shell and the
+  modules are revalidated on each load and answered from the ETag with a 304.
+  There is no build step to content-hash the asset URLs, so revalidation is the
+  only way an upgrade cannot leave a stale client running.
+- A `422` from the API now reads "This page is out of date - reload it to keep
+  playing" instead of surfacing as an illegal move. A protocol mismatch is not
+  a rules problem and should not send anyone looking for one.
+
+### Added
+
+- `X-App-Version` on every response, so `curl -I` answers "which version is
+  actually serving this?".
+- `frontend/js/tests/api.test.js`: the payload shapes, the 422 → reload
+  mapping, the unreachable-server case.
+- Tests pinning `no-cache` on the shell and assets, and the v1 payload
+  producing the "unknown request" error.
+
 ## [2.0.0] - 2026-11-29
 
 The server stops keeping a game: every request now carries the deal and the
