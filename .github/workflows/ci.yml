@@ -15,6 +15,11 @@ concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  # Pinned so the browser that runs the audit is the browser that was
+  # installed: bump this and the two `--with` specs together.
+  PLAYWRIGHT_VERSION: "1.65.2"
+
 jobs:
   checks:
     name: Checks (Python ${{ matrix.python-version }})
@@ -34,7 +39,7 @@ jobs:
           enable-cache: true
 
       - name: Set up Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v5
         with:
           node-version: "22"
 
@@ -51,7 +56,61 @@ jobs:
         run: uv run ty check
 
       - name: Backend tests
-        run: uv run pytest tests/ -q --cov=main --cov-report=term-missing
+        run: uv run pytest tests/ -q --cov=main --cov=records --cov-report=term-missing
 
       - name: Frontend unit tests
         run: node --test frontend/js/tests/*.test.js
+
+  # The audit that used to be local-only (docs/UX-PLAN.md, open idea 1). It
+  # drives real Chromium against the real server, including the records UI on a
+  # throwaway SQLite database, and the screenshots are the failure report.
+  browser:
+    name: Browser audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v10.3.3
+        with:
+          python-version: "3.13"
+          enable-cache: true
+
+      - name: Install dependencies
+        run: uv sync --locked
+
+      - name: Install Chromium
+        run: uv run --with "playwright==${PLAYWRIGHT_VERSION}" playwright install --with-deps chromium
+
+      - name: Audit layout, input and records
+        run: |
+          mkdir -p .artifacts
+          uv run --with "playwright==${PLAYWRIGHT_VERSION}" python scripts/visual_check.py \
+            > .artifacts/browser-audit.log 2>&1 || {
+              status=$?
+              cat .artifacts/browser-audit.log
+              exit $status
+            }
+          cat .artifacts/browser-audit.log
+
+      - name: Job summary
+        if: always()
+        run: |
+          {
+            echo "### Browser audit"
+            echo
+            echo '```text'
+            tail -n 25 .artifacts/browser-audit.log 2>/dev/null || echo "no log"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-audit
+          path: .artifacts/
+          if-no-files-found: warn
+          retention-days: 14
