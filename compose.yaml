@@ -1,7 +1,7 @@
 ---
 # Deployment for Docker Compose and QNAP/Synology-style container stations.
 #
-#   FREECELL_TAG=1.0.0 docker compose up -d     # pinned release
+#   FREECELL_TAG=2.0.0 docker compose up -d     # pinned release
 #   FREECELL_TAG=edge   docker compose up -d    # track main
 #
 # The game lives in server memory and the browser keeps the session in
