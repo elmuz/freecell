@@ -10,13 +10,16 @@ there, be testable with pytest, and never be mirrored into `frontend/js/core/`.
 
 ## 1. What we measured today
 
+Status: **A1 and B1 shipped in 2.0.0.** What follows is the reasoning that led
+there, kept because the remaining steps still rest on it.
+
 `scripts/bench_hints.py` plays seeded deals by following one policy blindly.
 
 | Claim | Measurement (300 deals) |
 | --- | --- |
 | Following hints never wins | `win=0%`, median **2/52** cards home, best 9/52 |
 | Hints are no better than random | random legal moves: `win=0%`, median 2/52, best 10/52 |
-| Hints can be **illegal** | 59/300 deals hit a hint the engine itself rejects |
+| Hints could be **illegal** | 59/300 deals hit a hint the engine rejected — fixed in 2.0.0, the benchmark now reports 0 |
 | Hints loop | 192/300 repeat a position before 500 moves; 49 deadlock |
 
 ```bash
@@ -48,7 +51,7 @@ does **73,000 nodes/s** (budgeted 40-ply DFS with state dedup: 100k nodes in
 1.4 s). The hard part is the heuristic that makes the search actually win, the
 tri-state answer, and the tests that keep a wrong "unsolvable" from shipping.
 
-### A1. Make hints legal (0.5 day)
+### A1. Make hints legal (0.5 day) — **done in 2.0.0**
 
 Fix the capacity formula so exactly one definition exists, and derive it from
 `move_card()`.
@@ -62,7 +65,7 @@ Fix the capacity formula so exactly one definition exists, and derive it from
 `scripts/bench_hints.py` in the repo, baseline recorded above. Every change to
 hint or solver logic quotes this number.
 
-### A3. Shallow lookahead hints (2 days)
+### A3. Shallow lookahead hints (2 days) — **next**
 
 Score candidate moves instead of taking the first plausible one: 2–3 ply
 evaluation, a recent-position ring to forbid cycles, progress terms (foundation
@@ -125,7 +128,7 @@ the position and posts it to `/api/restore`.
 Current consequences: one worker, one replica, two tabs share one game, a
 container restart drops the live game (the client restores it on reload).
 
-### B1. Make the engine a pure function (2 days)
+### B1. Make the engine a pure function (2 days) — **done in 2.0.0**
 
 **Priority one** (see §4). The position leaves the server: every mutating call
 carries enough to rebuild it, the server replays and returns the result, and no
@@ -227,13 +230,19 @@ Password/OAuth, sessions, reset flows, per-user history, server-side saved games
 
 ## 4. Recommended order
 
-Decision (2026-11-29): **B1 is priority one.** One board for every tab and every
+Decision (2026-11-29): **B1 is priority one.** Shipped in 2.0.0, together with
+A1 (the illegal hints) and the hardening it needed to be internet-facing. One board for every tab and every
 browser is the limitation a second person hits in the first minute; a mediocre
 hint only disappoints someone already playing.
 
 ```
-B1 (pure engine)  →  A1 (hint bug)  →  B2 (results + leaderboard)  →  A3 → A4
+B1 (pure engine) ✓  →  A1 (hint bug) ✓  →  B2 (results + leaderboard)  →  A3 → A4
 ```
+
+What 2.0.0 left for this list: `validate_state` became replay validation
+(`_replay` in `main.py`), `sessionStorage` carries the tab's session, and the
+remaining gap in B2 is that nothing is stored yet - the replay that would make a
+leaderboard unspoofable already exists and is tested.
 
 Ride-alongs for B1, because they touch the same call path:
 

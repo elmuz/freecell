@@ -44,10 +44,16 @@ the first* mutation. Result: one `Ctrl+Z` reverts the move and its cascade.
 
 ### Concurrency and persistence
 
-All mutating endpoints hold an `asyncio.Lock`; auto-play, a user move and a
-second browser tab cannot interleave. `POST /api/restore` replaces the position
-from a client-saved snapshot and clears the history. The client stores the
-snapshot plus elapsed time in `localStorage` and restores it on load.
+There is no shared state to protect: `GameState` instances are created per
+request and thrown away. The server holds no board, no lock and no session; the
+client sends `{seed, steps}` and the engine replays it (`_replay`), validating
+every step through `move_card`. Two tabs, two browsers and two replicas are
+therefore independent by construction rather than by discipline.
+
+The client keeps the reference (deal + action list) in `sessionStorage` and the
+elapsed clock with it, so a reload - or a container restart - resumes exactly.
+Settings and statistics stay in `localStorage`: they belong to the person, the
+session belongs to the tab.
 
 ### Analysis
 
@@ -158,9 +164,10 @@ card at a position it no longer occupies.
 
 | Layer | Tool | What it proves |
 | --- | --- | --- |
-| Engine | pytest (166) | rules, move log, atomic undo, hints, restore, analysis |
+| Engine | pytest (188) | rules, move log, action grouping, replay validation, hints, analysis |
 | Pure JS | node:test (55) | rules mirror, pip geometry, layout fit, store behaviour |
-| Browser | `scripts/visual_check.py` (53) | real geometry at four viewports, click-to-move, drag, shortcuts, hint, reload/resume, animation |
+| Browser | `scripts/visual_check.py` (53) | real geometry at four viewports, click-to-move, drag, shortcuts, hint, reload/resume, animation, no console errors |
+| Protocol | `tests/test_stateless_api.py` | no shared board, forged lists refused, caps, rate limit, headers |
 
 The browser audit exists because the previous suite asserted on source text and
 passed while the board rendered 28 of 52 cards off-screen.

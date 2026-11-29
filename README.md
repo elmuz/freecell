@@ -20,10 +20,12 @@
 </p>
 <!-- markdownlint-enable MD013 -->
 
-**The server is the referee.** A Python engine owns the deck, the moves and the
-undo history; the browser mirrors the rules only to light up legal targets
-before the round trip. No framework, no build step, no npm packages, no
-external assets.
+**The server is the referee.** A Python engine owns the deck and the rules; the
+browser mirrors them only to light up legal targets before the round trip. The
+API is stateless - every request carries the deal and the moves played on it,
+and the engine replays them - so two tabs, two players and a restarted
+container never share or lose a board. No framework, no build step, no npm
+packages, no external assets.
 
 <p align="center">
   <img src="docs/assets/screenshot.png" alt="A dealt game: click a card and every legal landing lights up" width="760">
@@ -46,8 +48,9 @@ external assets.
   moves and clock, statistics, select-game dialog, help, synthesized sounds.
 - **Reproducible deals** — every deal is a seed, so `Game #42` is always the
   same layout and can be shared or replayed.
-- **Nothing to install to play, nothing to back up to host** — the position,
-  clock and stats live in `localStorage`; the server keeps only the live game.
+- **Nothing to install to play, nothing to back up** — the session lives in
+  `sessionStorage` (per tab), stats in `localStorage`; the server keeps no game
+  at all, so it restarts, scales and serves several people without noticing.
 
 ## Quick start
 
@@ -78,7 +81,7 @@ make run                      # http://localhost:8000
 ### 3. Check it
 
 ```bash
-make test                     # 166 backend + 55 frontend unit tests
+make test                     # 188 backend + 55 frontend unit tests
 make lint format type-check   # ruff + ty
 make visual-check             # headless Chromium geometry/input audit
 make smoke                    # build the image and hit its API

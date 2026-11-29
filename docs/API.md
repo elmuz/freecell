@@ -1,52 +1,94 @@
 # HTTP API
 
-All endpoints return JSON and are served by the same process as the table. The
-server is the only authority on legality; the browser mirrors the rules just to
-highlight legal targets without waiting for a round trip.
+The API is **stateless**: the server keeps no game. Every call carries the deal
+and the actions played on it, the engine replays them, and the response is the
+resulting board plus the action list to send next time.
 
-| Method | Path | Purpose |
-| --- | --- | --- |
-| POST | `/api/deal` | New deal; body `{"seed": N}` optional |
-| POST | `/api/move` | Validate and apply a move |
-| POST | `/api/undo` | Undo the last user action |
-| POST | `/api/redo` | Redo |
-| POST | `/api/reset` | Back to the initial deal |
-| GET | `/api/state` | Current state (also the container health probe) |
-| GET | `/api/hint` | One concrete recommended move |
-| POST | `/api/restore` | Restore a client-saved position |
-| GET | `/api/check-win` | Win flag |
-| GET | `/api/can-auto-resolve` | Can the game finish itself? |
-| POST | `/api/auto-resolve` | Finish the game |
-| GET | `/api/can-partial-resolve` | Is a safe foundation move available? |
-| POST | `/api/partial-resolve` | Play all safe foundation moves |
-| GET | `/api/solvability-status` | Position assessment (deadlocks, buried cards) |
-| GET | `/api/solvability-path` | DFS horizon search (`depth`, `max_nodes`) |
+That is what lets two tabs, two browsers, two replicas and a restarted
+container all behave sanely - and it is why there is no session endpoint, no
+cookie and no `/api/state`.
 
-## A move
+## The reference
 
 ```json
-{"source_type": "tableau", "source_idx": 3, "target_type": "tableau",
- "target_idx": 5, "num_cards": 2, "auto_play": true}
+{
+  "seed": 4242,
+  "steps": [
+    {"move": {"source_type": "tableau", "source_idx": 3, "target_type": "freecell",
+              "target_idx": 0, "num_cards": 1},
+     "auto": [{"source_type": "tableau", "source_idx": 6, "target_type": "foundation",
+               "target_idx": 0, "num_cards": 1}]}
+  ]
+}
 ```
 
-`source_type`/`target_type` are one of `tableau`, `freecell`, `foundation`.
+- `seed` is the deal (the Windows-style game number). `deal(seed)` is
+  deterministic and frozen by a test.
+- `steps` is one entry per **user action**: the move, plus the safe-foundation
+  cascade it triggered. The cascade is recorded, not recomputed, so a saved
+  game still replays correctly if the auto-play policy is tuned later.
+- Every step is re-validated through `move_card()` during the replay, so a
+  forged list is refused with `400` instead of producing an impossible board.
 
-The response is the new state plus `moves`: every internal step taken, in
-order, each with `card_ids` and an `auto` flag.
+The reference is also the whole session state. The browser keeps it in
+`sessionStorage`; a reload re-posts it to `/api/restore`.
 
-```json
-{"tableau": [[...]], "freeCells": [...], "foundations": [...],
- "moves": [{"from": "tableau:3", "to": "tableau:5", "card_ids": ["hearts-9", "spades-8"], "auto": false},
-           {"from": "tableau:5", "to": "foundation:2", "card_ids": ["hearts-9"], "auto": true}]}
-```
+## Endpoints
 
-The table animates that list, and a single `Ctrl+Z` reverts all of it: the move
-endpoint records the history mark before the first mutation and calls
-`collapse_history(mark)` so the auto-play cascade never becomes its own undo
-step (`AGENTS.md`, rule 6).
+| Method | Path | Body | Returns |
+| --- | --- | --- | --- |
+| GET | `/api/health` | — | `{ok, version}`; no state, safe as a container probe |
+| POST | `/api/deal` | `{seed?}` | state + `steps: []` |
+| POST | `/api/restore` | reference | state (session resume) |
+| POST | `/api/move` | reference + `move` + `auto_play` | state + `moves` + `steps` |
+| POST | `/api/undo` | reference | state for `steps[:-1]` + `undone` |
+| POST | `/api/redo` | reference + `action` | state for `steps + [action]` |
+| POST | `/api/hint` | reference | `{move, message}` |
+| POST | `/api/check-win` | reference | `{win}` |
+| POST | `/api/can-auto-resolve` | reference | `{canAutoResolve}` |
+| POST | `/api/auto-resolve` | reference | state + one action that finishes the game |
+| POST | `/api/can-partial-resolve` | reference | `{canPartialResolve}` |
+| POST | `/api/partial-resolve` | reference | state + one action of safe foundation moves |
+| POST | `/api/solvability-status` | reference | position assessment |
+| POST | `/api/solvability-path` | reference + `depth` + `max_nodes` | horizon search result |
+
+Everything that used to be a `GET` with implicit state is now a `POST` with an
+explicit reference, because a URL cannot carry a game.
+
+### State shape
+
+`tableau`, `freeCells`, `foundations`, `gameNumber`, `seed`, `moveCount` (user
+actions), `win`, `canUndo`, `canRedo` (always `false` from the server - the redo
+stack lives in the browser), and `steps` (the reference to send back).
+
+`moves`, when present, is the ordered list of atomic steps with `card_ids` and
+an `auto` flag: what the table animates.
 
 ## Errors
 
-Illegal requests return `400` with `{"detail": "..."}`, for example
-`Cannot auto-resolve: cards are blocked`. The browser turns that into a snap
-back plus a status message; it never treats a local rule check as final.
+| Status | Meaning |
+| --- | --- |
+| `400` | The request is well-formed but the engine refuses it: an illegal move, or a step list that does not replay |
+| `413` | Body larger than 512 KiB |
+| `422` | Not a valid request: unknown pile type, index out of range, seed or step count over the cap, unknown field |
+| `429` | Rate limit hit (default 240 requests/minute per client) |
+
+`422` on unknown fields is deliberate: a client still sending a v1 board gets a
+loud failure instead of silently losing the game.
+
+## Limits
+
+| Limit | Value | Why |
+| --- | --- | --- |
+| `steps` per request | 400 actions | a full game needs well under 200; bounds replay cost |
+| `auto` per action | 60 steps | bounds a single cascade |
+| `seed` | 0 – 999 999 | matches the game-number range |
+| body | 512 KiB | bounds parse cost |
+| `depth` / `max_nodes` | 12 / 20 000 | a public caller cannot turn a hint into a CPU burn |
+| request rate | 240/min per client | the app has no accounts of its own |
+
+## Cost
+
+A request replays its action list: ~20 µs per atomic step, so a 200-action game
+costs a few milliseconds. That is the price of holding no state, and it is the
+reason the caps exist.

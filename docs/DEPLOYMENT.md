@@ -1,42 +1,70 @@
 # Deployment
 
 FreeCell ships as a single container image: the FastAPI engine, the static
-table and nothing else. One process, one port, no volume, no database, no
-secret to configure.
+table, and nothing else. One process, one port, no volume, no database, no
+secret.
 
 ```
 ghcr.io/elmuz/freecell:latest  →  uvicorn main:app  →  :8000
 ```
 
-## One instance, on purpose
+## Stateless, on purpose
 
-The engine keeps the live game in a module-level `GameState` and serialises
-mutations with a single `asyncio.Lock`. Consequences, all of them deliberate:
+The server keeps no game. Every request carries the deal and the actions played
+on it, and the engine replays them. Consequences:
 
-- **One worker.** `uvicorn --workers 1`. N workers would serve N different
-  games from the same URL.
-- **One replica.** No load balancer, no horizontal scale-out, no Kubernetes
-  scale target above 1.
-- **A restart loses the live game.** The browser keeps the position, clock and
-  statistics in `localStorage` and re-posts it to `/api/restore` on load, so a
-  player refreshes and continues; the undo/redo history is gone.
+- **Replicas are fine.** Nothing is shared between processes, so a second
+  replica, a load balancer or a `docker compose scale` does not split a game.
+- **Restarts cost nothing.** The browser re-posts its reference to
+  `/api/restore` and continues exactly where it was.
+- **Two players are two games.** No board is shared, so nobody can see or
+  hijack someone else's table.
+- **The browser holds the session** (`sessionStorage`, per tab). Settings and
+  statistics live in `localStorage`, per browser. There is nothing to back up.
 
-Scaling this out would mean keying `GameState` per session ID plus sticky
-routing. For a solitaire table, that is not worth doing.
+What the server does enforce is a per-request budget (400 actions, 512 KiB body,
+12-ply search depth, 240 requests/minute per client). Those caps are what keeps
+a replay cheap; see [API.md](API.md#limits).
+
+## Exposing it beyond the LAN
+
+The app has **no accounts of its own** and must not be the outermost layer. If
+it is reachable from the internet, put these in front of it:
+
+1. **TLS termination** and an **authenticating reverse proxy** (Caddy, Traefik,
+   nginx + `auth_basic`, Authelia, your NAS's built-in proxy with SSO). The app
+   assumes the proxy has already decided who the caller is.
+2. `--proxy-headers` is already in the image entrypoint. Tell uvicorn which
+   proxy addresses to believe: `FORWARDED_ALLOW_IPS` (comma-separated IPs or
+   CIDRs; default is loopback only). A proxy in another container needs its
+   network, for example `FORWARDED_ALLOW_IPS=172.16.0.0/12`.
+3. `FREECELL_TRUST_PROXY=1` so the rate limiter keys on `X-Forwarded-For`
+   instead of the proxy's address. **Only set it when a proxy overwrites that
+   header** - otherwise any client can pick its own bucket.
+4. Keep the rate limit. Default 240 requests/minute per client is generous for
+   a human (a fast player makes ~1) and cheap for you:
+   `FREECELL_RATE_LIMIT=120`.
+
+The app already refuses to be framed (`frame-ancestors 'none'`,
+`X-Frame-Options: DENY`), sends `nosniff`, `no-referrer`, a same-origin CSP, and
+adds `Strict-Transport-Security` when it sees an `https` request (directly or
+via a trusted `X-Forwarded-Proto`).
+
+Nothing about the game is confidential - there is no board to leak and no user
+record - so the risk being managed here is availability (CPU) and abuse of the
+public URL, not data.
 
 ## Image tags
 
 | Tag | Built from | Use it for |
 | --- | --- | --- |
 | `latest` | newest release tag | a stable deployment you do not want churning |
-| `1.0.0`, `1.0` | release tags | pinning an exact version (recommended) |
+| `2.0.0`, `2.0` | release tags | pinning an exact version (recommended) |
 | `edge` | every push to `main` | following development |
 | `sha-abc1234` | one commit | reproducing a specific build |
 
-Platforms: `linux/amd64` (most x86 container stations and NAS boxes) and
-`linux/arm64` (ARM models, Raspberry Pi, Apple silicon). Images carry OCI
-labels, a provenance attestation and a `HEALTHCHECK` that polls
-`/api/state`.
+Platforms: `linux/amd64` and `linux/arm64`. Images carry OCI labels, a
+provenance attestation and a `HEALTHCHECK` that polls `/api/health`.
 
 ## Run it
 
@@ -46,23 +74,26 @@ docker run -d --name freecell \
   --restart unless-stopped \
   --read-only --tmpfs /tmp \
   --security-opt no-new-privileges \
-  ghcr.io/elmuz/freecell:1.0.0
+  ghcr.io/elmuz/freecell:2.0.0
 ```
 
 Or with the compose file in the repo root:
 
 ```bash
-FREECELL_TAG=1.0.0 docker compose up -d
+FREECELL_TAG=2.0.0 docker compose up -d
 ```
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `FREECELL_PORT` | `8090` | host port (compose only) |
 | `FREECELL_TAG` | `latest` | image tag (compose only) |
+| `FREECELL_TRUST_PROXY` | unset | believe `X-Forwarded-For` for rate limiting |
+| `FREECELL_RATE_LIMIT` | `240` | requests/minute per client, `0` disables |
 | `FREECELL_DEBUG` | unset | `1` enables engine tracing on stdout |
+| `FORWARDED_ALLOW_IPS` | loopback | which proxies uvicorn trusts for `X-Forwarded-*` |
 
-The app writes nothing, so `--read-only` costs nothing and catches accidental
-file writes. The `/tmp` tmpfs is there for the interpreter, not the game.
+The app writes nothing, so `--read-only` costs nothing. `/tmp` is a tmpfs for
+the interpreter, not for state.
 
 ## Container stations (QNAP Container Station, Synology, Unraid, Portainer)
 
@@ -74,50 +105,42 @@ QNAP Container Station 3:
    with `ghcr.io/elmuz/freecell:edge`.
 2. Map container port `8000` to a free host port (the compose file suggests
    `8090`).
-3. Leave restart policy at *unless-stopped*. There is no volume to map and no
-   environment variable you must set.
+3. Leave the restart policy at *unless-stopped*. There is no volume to map.
+4. Publish it through the NAS reverse proxy with auth and TLS, then set
+   `FREECELL_TRUST_PROXY=1` and `FORWARDED_ALLOW_IPS` for that proxy.
 
 Updating:
 
 - **Manual (recommended for `edge`)**: *Applications → freecell → Recreate*
-  with "pull latest image" ticked, or over SSH:
-  `docker compose pull && docker compose up -d`.
-- **Automatic**: run [Watchtower](https://containrrr.dev/watchtower/) with
-  `--label-enable`. The compose file already carries
-  `com.centurylinklabs.watchtower.enable=true`; delete that label to exclude
-  this container. Only worth it for `latest`/version tags — auto-updating
-  `edge` will drop you into a half-finished feature.
-- **Pinned**: stay on `1.0.0` and bump the tag when you feel like it.
+  with "pull latest image" ticked, or `docker compose pull && docker compose up -d`.
+- **Automatic**: [Watchtower](https://containrrr.dev/watchtower/) with
+  `--label-enable`; the compose file already carries
+  `com.centurylinklabs.watchtower.enable=true`. Only worth it for
+  `latest`/version tags.
+- **Pinned**: stay on `2.0.0` and bump when you feel like it.
 
-Expect a second or two of downtime per update: the container is recreated and
-the browser restores the saved position on reload.
-
-## Exposure and security
-
-- The app has **no authentication**. Keep it on the LAN, or put it behind your
-  NAS reverse proxy with auth in front. Do not port-forward it to the internet.
-- The browser talks to the same origin only, so there is no CORS configuration
-  and no cookie or token to leak.
-- Nothing is persisted server-side, so there is no data to protect beyond the
-  game currently in memory.
-- The container runs as UID 10001, non-root, with a read-only root filesystem.
+A recreate is a non-event now: the container holds no game, so a player
+refreshes and continues. In-flight requests fail, which is one retry, not lost
+progress.
 
 ## Building locally
 
 ```bash
 make image      # docker build -t localhost/freecell:dev .
-make smoke      # build, run, probe /api/state, /api/deal and index.html
+make smoke      # build, run, probe /api/health, replay a deal, reject a forged list
 ```
 
 `scripts/smoke-container.sh IMAGE` also accepts an existing image and is used
-verbatim by `.github/workflows/image.yml`.
+verbatim by `.github/workflows/image.yml`. `DOCKER=podman` works for rootless
+local runs.
 
 ## Troubleshooting
 
 | Symptom | Cause |
 | --- | --- |
-| Pull denied / 404 | The GHCR package is private. Make it public in the package settings once; then it stays public for future tags. |
-| Two tabs show different games | More than one worker or replica is running. Use exactly one. |
-| `Cannot auto-resolve` / `Cannot move` right after an update | The server restarted and dropped the position; reload the page to restore it from `localStorage`. |
-| Board is blank, `/api/state` answers | The `frontend/` tree was not copied next to `main.py` in the image build. |
+| Pull denied / 404 | The GHCR package is private. Make it public in the package settings once; future tags inherit it. |
+| `429 too many requests` behind a proxy | `FREECELL_TRUST_PROXY=1` is unset, so every player shares one bucket. |
+| `422` with `extra_forbidden` | A client still sends the v1 board instead of `{seed, steps}`. Hard-refresh the page. |
+| A game "disappears" after a reload | That tab's `sessionStorage` is gone (new tab, private window, cleared storage). Settings and statistics survive in `localStorage`. |
+| Board is blank, `/api/health` answers | The `frontend/` tree was not copied next to `main.py` in the image build. |
 | Card layout looks tiny on a portrait phone | Expected: eight columns on a 390 px width cap the cards at roughly 40 px. |
