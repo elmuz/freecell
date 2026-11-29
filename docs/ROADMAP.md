@@ -127,22 +127,66 @@ container restart drops the live game (the client restores it on reload).
 
 ### B1. Make the engine a pure function (2 days)
 
-`POST /api/move {state, move}` returns `{state, moves}`; the position travels in
-the request body, no module global, no lock, no shared history.
+**Priority one** (see §4). The position leaves the server: every mutating call
+carries enough to rebuild it, the server replays and returns the result, and no
+module global survives.
 
-Benefit: each tab is independent, restarts stop mattering, replicas become free,
-and the container is trivially stateless again. Cost: touches every endpoint,
-the JS store and the tests — the biggest refactor here, but it *removes*
-constraints instead of adding them.
+Send a **move list, not a board**: `{seed, steps: [...]}` → `{state, steps}`.
+The engine replays `deal(seed)` and validates every step through `move_card()`,
+so the board is never trusted and a crafted payload cannot invent a position
+(a rescue from today's `/api/restore`, which accepts any snapshot, including
+impossible ones).
 
-- Acceptance: two tabs play independent games; no module-level mutable state;
-  `--workers 4` behaves consistently; request payload < 4 KB; `AGENTS.md`
-  rules 7 and 11 rewritten.
+Three properties fall out of the same code path, which is why this is the right
+shape rather than sending a raw state:
+
+- **Undo/redo** = drop the last user action from the list and replay. The
+  snapshot stacks stop being the source of truth for user-level undo
+  (`collapse_history` goes away with them), and AGENTS rule 6 — one user action
+  = one undo step — becomes the shape of the list. The engine keeps
+  `move_card`/`undo` for the search, where it is the only user.
+- **Restore** = replay. Same endpoint, no special case.
+- **B2 later** = replay the submitted list to validate a leaderboard entry, with
+  no extra machinery.
+
+Constraints this design lives or dies on:
+
+1. **The deal must be frozen.** A stored move list is only replayable while
+   `deal(seed)` is byte-identical. Pin it with a golden test over a spread of
+   seeds before storing anything, or a later `deal()` tweak silently rewrites
+the past.
+2. **Record the auto-play cascade as steps.** `/api/move` already returns the
+   full step list; store *all* of it. If a saved list holds only user moves and
+   `partial_resolve()` is later tuned, the replay diverges from what the player
+   saw.
+3. **The client's save slot is still shared.** `localStorage` is per origin, so
+two tabs keep fighting over `freecell.save.v1` even after the server is clean.
+   Move the live session to `sessionStorage` (per tab, survives reload) and keep
+   settings/statistics in `localStorage`. Without this, "two tabs are
+   independent" is only half true.
+
+Cost: touches every endpoint, the JS store and most backend tests — the biggest
+refactor here. It *removes* constraints (lock, workers, replicas, restart loss,
+lost-response divergence) instead of adding them. Payload grows to seed + a few
+hundred steps, ~20 KB worst case, which is nothing on a LAN.
+
+- Acceptance: two tabs on one browser play independent games *including their
+  saved sessions*; two browsers never see each other's board; no module-level
+  mutable state; `--workers 4` serves consistent behaviour; `kill -9` mid-game
+  and reload resumes exactly; a tampered step list is rejected with a test;
+  replaying a stored list under a changed auto-play policy yields the same
+  board; `AGENTS.md` rules 7 and 11 rewritten.
+
+- Rejected alternative ("session cookie + `dict[session_id, GameState]`", ~1
+day): makes the app multi-user this week with almost no client change, but keeps
+the singleton's consequences (one worker, restart loss) and is thrown away by
+B1. Only worth it if several people must play *before* the refactor lands.
 
 ### B2. Results store, no accounts (2 days)
 
-Only *finished* games are written, so the DB never holds live state and B2 does
-**not** require B1:
+Only *finished* games are written, so the DB never holds live state: B2 does not
+*require* B1, but it reuses B1's replay to validate a submission, which is why
+they are adjacent in the order.
 
 ```sql
 CREATE TABLE games (
@@ -183,22 +227,33 @@ Password/OAuth, sessions, reset flows, per-user history, server-side saved games
 
 ## 4. Recommended order
 
+Decision (2026-11-29): **B1 is priority one.** One board for every tab and every
+browser is the limitation a second person hits in the first minute; a mediocre
+hint only disappoints someone already playing.
+
 ```
-A1 (bug)  →  A3 (cheap wins)  →  A4 (real solver)  →  B2 (leaderboard)  →  reassess
-                                     │
-                                     └── A5 / A6 only if the solver lands cleanly
-
-B1 (pure engine) when replicas or multi-tab matter — not before.
-B3 / B4 only if the leaderboard is actually used.
+B1 (pure engine)  →  A1 (hint bug)  →  B2 (results + leaderboard)  →  A3 → A4
 ```
 
-Why this order: A1 is a bug in a shipped feature; A3 moves the measured number
-for two days of work; A4 is the research line with the visible payoff and it does
-not touch the API shape. B2 is cheap and independent (finished games only), so it
-can land before B1. B1 earns its churn only when scaling or multi-tab becomes a
-real requirement.
+Ride-alongs for B1, because they touch the same call path:
 
-If only one thing gets done: **A4**. If only one day is available: **A1**.
+- **A1 first, inside the same branch.** It is an hour, it is a shipped feature
+  that hands out illegal moves, and B1 rewrites the endpoint that serves it.
+- **`validate_state`/replay hardening** is not a follow-up; it is the point.
+- **`sessionStorage` for the live session**, otherwise B1's headline promise is
+  false (see B1 constraint 3).
+
+Why B1 before the solver: the engine rewrite is the one change that alters what
+the product *is* (one player → several, restart-proof, scalable). Everything in
+line A improves a game that one person can already play. A4 is still the largest
+quality win and stays second; it will be easier to test behind a server that has
+no shared state.
+
+If only one thing gets done: **B1**. If only one day is available: **A1** (the
+illegal hints), because B1 does not fit in a day.
+
+Revisit this order if the app is ever exposed beyond the LAN: then per-session
+isolation stops being a feature and becomes the security boundary.
 
 ## 5. What we are not doing
 
