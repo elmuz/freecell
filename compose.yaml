@@ -17,6 +17,14 @@ services:
     environment:
       # Engine tracing, noisy: only for debugging a rule problem.
       FREECELL_DEBUG: "${FREECELL_DEBUG:-}"
+      # Per-client request budget. The app has no accounts, so this is what
+      # keeps a public URL from being free CPU.
+      FREECELL_RATE_LIMIT: "${FREECELL_RATE_LIMIT:-240}"
+      # Believe X-Forwarded-For/-Proto only when a proxy you control sets them.
+      FREECELL_TRUST_PROXY: "${FREECELL_TRUST_PROXY:-}"
+      # Which proxy addresses uvicorn trusts for --proxy-headers (loopback by
+      # default; a proxy in another container needs its network).
+      FORWARDED_ALLOW_IPS: "${FORWARDED_ALLOW_IPS:-127.0.0.1}"
     restart: unless-stopped
     # The app writes no files. Enforce it without giving anything up.
     read_only: true

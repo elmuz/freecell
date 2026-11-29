@@ -33,13 +33,22 @@ async function request(path, { method = 'GET', body } = {}) {
   return response.json();
 }
 
+/**
+ * Every call carries the deal and the actions played so far; the server keeps
+ * no game. A reference is `{seed, steps}` and comes straight from the previous
+ * response, so the store never builds one by hand.
+ */
 export const api = {
   deal: (seed) => request('/api/deal', { method: 'POST', body: seed === undefined ? {} : { seed } }),
-  move: (move) => request('/api/move', { method: 'POST', body: move }),
-  undo: () => request('/api/undo', { method: 'POST' }),
-  redo: () => request('/api/redo', { method: 'POST' }),
-  reset: () => request('/api/reset', { method: 'POST' }),
-  hint: () => request('/api/hint'),
-  state: () => request('/api/state'),
-  restore: (state) => request('/api/restore', { method: 'POST', body: state }),
+  restore: (ref) => request('/api/restore', { method: 'POST', body: ref }),
+  move: (ref, move, autoPlay = true) =>
+    request('/api/move', { method: 'POST', body: { ...ref, move, auto_play: autoPlay } }),
+  undo: (ref) => request('/api/undo', { method: 'POST', body: ref }),
+  redo: (ref, action) => request('/api/redo', { method: 'POST', body: { ...ref, action } }),
+  hint: (ref) => request('/api/hint', { method: 'POST', body: ref }),
+  autoResolve: (ref) => request('/api/auto-resolve', { method: 'POST', body: ref }),
+  partialResolve: (ref) => request('/api/partial-resolve', { method: 'POST', body: ref }),
+  canPartialResolve: (ref) => request('/api/can-partial-resolve', { method: 'POST', body: ref }),
+  canAutoResolve: (ref) => request('/api/can-auto-resolve', { method: 'POST', body: ref }),
+  health: () => request('/api/health'),
 };

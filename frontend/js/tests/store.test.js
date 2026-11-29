@@ -21,28 +21,38 @@ function fakeApi(initial = makeState()) {
     setState(next) {
       state = next;
     },
+    // Mirrors the real API: every call takes {seed, steps} and returns the
+    // next action list, because the server keeps no game of its own.
     api: {
-      deal: async () => {
-        calls.push(['deal']);
-        return clone(state);
+      deal: async (seed) => {
+        calls.push(['deal', seed]);
+        return { ...clone(state), seed: seed ?? 1, steps: [] };
       },
-      move: async (payload) => {
-        calls.push(['move', payload]);
-        return { ...clone(state), moves: [{ ...payload, card_ids: ['x'], auto: false }] };
+      move: async (ref, move, autoPlay) => {
+        calls.push(['move', ref, move, autoPlay]);
+        const action = { move, auto: [] };
+        return {
+          ...clone(state),
+          steps: [...ref.steps, action],
+          moves: [{ ...move, card_ids: ['x'], auto: false }],
+        };
       },
-      undo: async () => {
-        calls.push(['undo']);
-        return { ...clone(state), canUndo: false, canRedo: true };
+      undo: async (ref) => {
+        calls.push(['undo', ref]);
+        const steps = ref.steps.slice(0, -1);
+        return { ...clone(state), steps, undone: ref.steps[ref.steps.length - 1] };
       },
-      redo: async () => {
-        calls.push(['redo']);
-        return { ...clone(state), canUndo: true, canRedo: false };
+      redo: async (ref, action) => {
+        calls.push(['redo', ref, action]);
+        return { ...clone(state), steps: [...ref.steps, action] };
       },
-      hint: async () => ({ move: null, message: 'none' }),
-      state: async () => clone(state),
-      restore: async (saved) => {
-        calls.push(['restore', saved]);
-        return clone(state);
+      hint: async (ref) => {
+        calls.push(['hint', ref]);
+        return { move: null, message: 'none' };
+      },
+      restore: async (ref) => {
+        calls.push(['restore', ref]);
+        return { ...clone(state), steps: ref.steps };
       },
     },
   };
@@ -92,8 +102,9 @@ test('a legal move forwards the auto-play preference', async () => {
   store.setSetting('autoPlay', false);
   const ok = await store.move(pile('tableau', 0), pile('freecell', 0), 1, 1);
   assert.equal(ok, true);
-  const move = fake.calls.find((c) => c[0] === 'move')[1];
-  assert.equal(move.auto_play, false);
+  const [, ref, move, autoPlay] = fake.calls.find((c) => c[0] === 'move');
+  assert.equal(autoPlay, false);
+  assert.equal(ref.seed, store.seed);
   assert.equal(move.num_cards, 1);
   assert.equal(move.source_idx, 0);
 });
@@ -142,8 +153,8 @@ test('smartMove extends the deepest run instead of an empty column', async () =>
   // 8 of hearts stacks on the 9 of clubs (a one-card run) and the empty columns
   // 2-7 have no run at all, so the occupied column wins on run length, not on
   // distance and not on being empty.
-  assert.equal(moves[0][1].target_type, 'tableau');
-  assert.equal(moves[0][1].target_idx, 1);
+  assert.equal(moves[0][2].target_type, 'tableau');
+  assert.equal(moves[0][2].target_idx, 1);
 });
 
 test('cards on a foundation are inert', async () => {
@@ -160,8 +171,8 @@ test('undo and redo call the API and emit their events', async () => {
   const fake = fakeApi();
   const store = newStore(fake.api);
   await store.deal();
-  store.state.canUndo = true;
-  store.state.canRedo = true;
+  const action = { move: { source_type: 'tableau', source_idx: 0, target_type: 'freecell', target_idx: 0 } };
+  store.actions = [action];
   const events = [];
   store.addEventListener('undone', () => events.push('undone'));
   store.addEventListener('redone', () => events.push('redone'));
@@ -222,10 +233,11 @@ test('a hint is surfaced and auto-cleared', async () => {
 test('boot restores a saved session instead of dealing', async () => {
   const fake = fakeApi();
   const store = newStore(fake.api);
-  store.saved = { state: { ...makeState(), win: false }, elapsedMs: 1234 };
+  store.saved = { seed: 7, steps: [], elapsedMs: 1234 };
   const events = [];
   store.addEventListener('restored', () => events.push('restored'));
   await store.boot();
   assert.deepEqual(events, ['restored']);
   assert.equal(fake.calls[0][0], 'restore');
+  assert.deepEqual(fake.calls[0][1], { seed: 7, steps: [] });
 });

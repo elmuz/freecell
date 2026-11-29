@@ -1,14 +1,20 @@
 /**
- * Settings, statistics and session persistence.
+ * Settings, statistics and session persistence. There is no server-side user
+ * state; the browser is the only place a game is remembered.
  *
- * Everything lives in localStorage; there is no server-side user state. All
- * reads are defensive because localStorage can be disabled or hold stale data
- * from an older version.
+ * Settings and statistics live in `localStorage` (they belong to the person).
+ * The live session lives in `sessionStorage` (it belongs to the tab): two tabs
+ * of the same browser are two different games, and localStorage is per origin,
+ * so a shared key would make them overwrite each other. A reload keeps the tab
+ * and therefore its session.
+ *
+ * All reads are defensive: storage can be disabled or hold data from an older
+ * version.
  */
 
 const SETTINGS_KEY = 'freecell.settings.v1';
 const STATS_KEY = 'freecell.stats.v1';
-const SAVE_KEY = 'freecell.save.v1';
+const SESSION_KEY = 'freecell.session.v2';
 
 export const DEFAULT_SETTINGS = {
   animations: true,
@@ -68,11 +74,11 @@ export function recordStart(stats) {
 
 export function loadSave() {
   try {
-    const raw = globalThis.localStorage?.getItem(SAVE_KEY);
+    const raw = globalThis.sessionStorage?.getItem(SESSION_KEY);
     if (!raw) return null;
     const data = JSON.parse(raw);
-    if (!data?.state?.tableau || data.state.tableau.length !== 8) return null;
-    if (!data.state.freeCells || data.state.freeCells.length !== 4) return null;
+    // v2 sessions are a deal plus an action list; anything else is stale.
+    if (!Number.isInteger(data?.seed) || !Array.isArray(data?.steps)) return null;
     return data;
   } catch {
     return null;
@@ -80,12 +86,16 @@ export function loadSave() {
 }
 
 export function saveSession(session) {
-  write(SAVE_KEY, session);
+  try {
+    globalThis.sessionStorage?.setItem(SESSION_KEY, JSON.stringify(session));
+  } catch {
+    /* private mode / quota: the game still works, it just will not persist */
+  }
 }
 
 export function clearSession() {
   try {
-    globalThis.localStorage?.removeItem(SAVE_KEY);
+    globalThis.sessionStorage?.removeItem(SESSION_KEY);
   } catch {
     /* ignore */
   }

@@ -1,11 +1,13 @@
-import asyncio
 import os
 import random
+import threading
+import time
 from typing import List, Optional, Tuple
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 # ---------------------------------------------------------------------------
 # Move descriptor: (source_type, source_idx, target_type, target_idx)
@@ -24,11 +26,7 @@ def _debug(*args, **kwargs):
         print(*args, **kwargs)
 
 
-# Serialises mutations of the single in-memory game (auto-play + user move +
-# a second browser tab can otherwise interleave and corrupt the state).
-_lock = asyncio.Lock()
-
-app = FastAPI(title="FreeCell Web App")
+app = FastAPI(title="FreeCell Web App", docs_url=None, redoc_url=None, openapi_url=None)
 
 # ----------------------
 # Game Logic (in-memory)
@@ -1407,8 +1405,184 @@ class GameState:
         return all(len(f) == 13 for f in self.foundations)
 
 
-# In-memory game state (single game instance)
-game = GameState()
+# ---------------------------------------------------------------------------
+# Stateless protocol
+#
+# The server keeps no game. Every request carries the deal's seed and the
+# ordered list of user actions played so far; the engine replays them, applies
+# the requested change and returns the resulting list. A client can forge the
+# list but cannot forge a board: every replayed step goes through move_card(),
+# so a position the engine would refuse to reach fails the replay.
+#
+# This is what makes one deployment safe for several people: two browsers, two
+# tabs or two replicas never share a board, and a restart costs nothing.
+# ---------------------------------------------------------------------------
+
+APP_VERSION = "2.0.0"
+
+MAX_ACTIONS = 400  # user actions per request; a full game needs well under 200
+MAX_AUTO_STEPS = 60  # auto-play cascade recorded per user action
+MAX_SEED = 999_999
+MAX_BODY_BYTES = 512 * 1024
+MAX_PATH_DEPTH = 12
+MAX_PATH_NODES = 20_000
+
+PILE_TYPES = {"freecell", "tableau", "foundation"}
+
+
+class StrictModel(BaseModel):
+    """Unknown fields are refused, so an outdated client fails loudly.
+
+    Silently ignoring a board a client sent (the v1 shape) is worse than
+    rejecting it: the player would lose their game and see a fresh deal.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+
+class MoveSpec(StrictModel):
+    """One atomic move, as the engine records it."""
+
+    source_type: str
+    source_idx: int
+    target_type: str
+    target_idx: int
+    num_cards: int = 1
+
+    @field_validator("source_type", "target_type")
+    @classmethod
+    def _known_pile(cls, value: str) -> str:
+        if value not in PILE_TYPES:
+            raise ValueError(f"unknown pile type: {value!r}")
+        return value
+
+    @field_validator("source_idx", "target_idx")
+    @classmethod
+    def _pile_index(cls, value: int) -> int:
+        if not 0 <= value <= 7:
+            raise ValueError("pile index out of range")
+        return value
+
+    @field_validator("num_cards")
+    @classmethod
+    def _card_count(cls, value: int) -> int:
+        if not 1 <= value <= 13:
+            raise ValueError("num_cards out of range")
+        return value
+
+
+class Action(StrictModel):
+    """One user action: the move plus the auto-play cascade it triggered."""
+
+    move: MoveSpec
+    auto: List[MoveSpec] = Field(default_factory=list, max_length=MAX_AUTO_STEPS)
+
+
+class GameRef(StrictModel):
+    """Everything needed to rebuild a position: the deal and what was played."""
+
+    seed: int = Field(ge=0, le=MAX_SEED)
+    steps: List[Action] = Field(default_factory=list, max_length=MAX_ACTIONS)
+
+
+class DealRequest(StrictModel):
+    seed: Optional[int] = Field(default=None, ge=0, le=MAX_SEED)
+
+
+class MoveRequest(GameRef):
+    move: MoveSpec
+    auto_play: bool = True
+
+
+class RedoRequest(GameRef):
+    # Optional so a client that lost its redo stack gets a clear 400 instead of
+    # a validation error: "nothing to redo" is an answer, not malformed input.
+    action: Optional[Action] = None
+
+
+class PathRequest(GameRef):
+    depth: int = Field(default=4, ge=1, le=MAX_PATH_DEPTH)
+    max_nodes: int = Field(default=5000, ge=1, le=MAX_PATH_NODES)
+
+
+def _spec(step: dict) -> MoveSpec:
+    """Turn a recorded engine step into something the next request can replay.
+
+    ``_note_move`` records the cards of a mutation but not ``num_cards``: a
+    moved run is exactly its card list and every single-card move has one card,
+    so the length is the count.
+    """
+    return MoveSpec(
+        source_type=step["source_type"],
+        source_idx=step["source_idx"],
+        target_type=step["target_type"],
+        target_idx=step["target_idx"],
+        num_cards=len(step["card_ids"]),
+    )
+
+
+def _play(game: GameState, spec: MoveSpec) -> dict:
+    """Apply one atomic move and return the step the engine recorded for it."""
+    game.last_moves = []
+    ok = game.move_card(spec.source_type, spec.source_idx, spec.target_type, spec.target_idx, spec.num_cards)
+    steps = game.last_moves
+    game.last_moves = []
+    if not ok or len(steps) != 1:
+        raise HTTPException(
+            400,
+            f"Illegal move {spec.source_type}:{spec.source_idx} -> {spec.target_type}:{spec.target_idx}",
+        )
+    return steps[0]
+
+
+def _apply_action(game: GameState, action: Action) -> None:
+    _play(game, action.move)
+    for step in action.auto:
+        _play(game, step)
+
+
+def _replay(seed: int, steps: List[Action]) -> GameState:
+    """Rebuild a position from its deal and its action list."""
+    game = GameState()
+    game.deal(seed)
+    game.last_moves = []
+    for action in steps:
+        _apply_action(game, action)
+    return game
+
+
+def _user_action(game: GameState, spec: MoveSpec, auto_play: bool) -> tuple[Action, list]:
+    """Play a user move plus the cascade it triggers.
+
+    The cascade is recorded verbatim in the action, so replaying the list later
+    reproduces the same board even if ``partial_resolve`` is tuned in between.
+    """
+    primary = _play(game, spec)
+    animation = [{**primary, "auto": False}]
+    auto: List[MoveSpec] = []
+
+    if auto_play:
+        game.last_moves = []
+        game.partial_resolve()
+        if game.can_dummy_resolve():
+            game.dummy_resolve()
+        for step in game.last_moves:
+            auto.append(_spec(step))
+            animation.append({**step, "auto": True})
+        game.last_moves = []
+
+    return Action(move=spec, auto=auto), animation
+
+
+def _payload(game: GameState, steps: List[Action], **extra) -> dict:
+    """State plus the action list the client must send back next time."""
+    payload = game.get_state()
+    payload["moveCount"] = len(steps)
+    payload["canUndo"] = len(steps) > 0
+    payload["canRedo"] = False  # the redo stack lives in the browser
+    payload["steps"] = [action.model_dump() for action in steps]
+    payload.update(extra)
+    return payload
 
 
 # ----------------------
@@ -1416,214 +1590,229 @@ game = GameState()
 # ----------------------
 
 
-class DealRequest(BaseModel):
-    seed: Optional[int] = None
-
-
-class MoveRequest(BaseModel):
-    source_type: str  # 'freecell', 'tableau', 'foundation'
-    source_idx: int
-    target_type: str  # 'freecell', 'tableau', 'foundation'
-    target_idx: int
-    num_cards: int = 1  # For tableau stacks
-    auto_play: bool = True  # run the safe foundation cascade server-side
-
-
-class RestoreRequest(BaseModel):
-    freeCells: list  # noqa: N815 - mirrors the JSON state shape
-    foundations: list
-    tableau: list
-    gameNumber: int = 0  # noqa: N815 - mirrors the JSON state shape
-    seed: int = 0
-
-
-def _cards_from(data) -> List[Card]:
-    cards = []
-    for item in data or []:
-        if not item:
-            continue
-        cards.append(Card(item["suit"], item["rank"]))
-    return cards
-
-
-def _state_with_moves(payload: dict) -> dict:
-    state = game.get_state()
-    state.update(payload)
-    return state
+@app.get("/api/health")
+def health():
+    """Liveness probe: no game state involved, safe for a container check."""
+    return {"ok": True, "version": APP_VERSION}
 
 
 @app.post("/api/deal")
-async def deal_game(req: Optional[DealRequest] = None):
+def deal_game(req: Optional[DealRequest] = None):
     """Deal a new game, optionally from a reproducible seed / game number."""
-    async with _lock:
-        game.deal(req.seed if req else None)
-        return game.get_state()
-
-
-@app.post("/api/move")
-async def make_move(req: MoveRequest):
-    """Make a move. Returns the new state plus every internal step taken."""
-    valid_types = {"freecell", "tableau", "foundation"}
-    if req.source_type not in valid_types or req.target_type not in valid_types:
-        raise HTTPException(400, "Invalid source/target type")
-
-    async with _lock:
-        mark = len(game._history)
-        game.last_moves = []
-        success = game.move_card(req.source_type, req.source_idx, req.target_type, req.target_idx, req.num_cards)
-        if not success:
-            game.last_moves = []
-            raise HTTPException(400, "Invalid move")
-
-        if req.auto_play:
-            # Safe foundation cascade, then finish the game if it is now
-            # trivially solvable (no decisions left).
-            game.partial_resolve()
-            if game.can_dummy_resolve():
-                game.dummy_resolve()
-
-        steps = list(game.last_moves)
-        game.last_moves = []
-        game.collapse_history(mark)
-        for i, step in enumerate(steps):
-            step["auto"] = i > 0
-        return _state_with_moves({"moves": steps})
-
-
-@app.post("/api/undo")
-async def undo_move():
-    """Undo the last user action (auto-play cascade included)."""
-    async with _lock:
-        if not game.undo():
-            raise HTTPException(400, "Nothing to undo")
-        return game.get_state()
-
-
-@app.post("/api/redo")
-async def redo_move():
-    """Redo the last undone action."""
-    async with _lock:
-        if not game.redo():
-            raise HTTPException(400, "Nothing to redo")
-        return game.get_state()
-
-
-@app.get("/api/hint")
-async def hint():
-    """Return one concrete recommended move, plus a human-readable reason."""
-    async with _lock:
-        move = game.suggest_move()
-        if not move:
-            return {"move": None, "message": "No legal moves left."}
-        return {"move": move, "message": move.get("reason", "")}
+    seed = req.seed if req and req.seed is not None else random.randint(1, MAX_SEED)
+    game = GameState()
+    game.deal(seed)
+    return _payload(game, [], moves=[])
 
 
 @app.post("/api/restore")
-async def restore(req: RestoreRequest):
-    """Restore a saved position (used by the browser's session resume)."""
-    async with _lock:
-        free = _cards_from(req.freeCells)
-        game.free_cells = [free[i] if i < len(free) else None for i in range(4)]
-        game.foundations = [_cards_from(col) for col in req.foundations]
-        while len(game.foundations) < 4:
-            game.foundations.append([])
-        game.tableau = [_cards_from(col) for col in req.tableau]
-        while len(game.tableau) < 8:
-            game.tableau.append([])
-        game.suit_to_foundation = {suit: i for i, suit in enumerate(Card.SUITS)}
-        game._history = []
-        game._redo_stack = []
-        game.last_moves = []
-        game.game_number = req.gameNumber
-        game.seed = req.seed
-        return game.get_state()
+def restore(ref: GameRef):
+    """Rebuild a saved position (session resume). Invalid lists are rejected."""
+    game = _replay(ref.seed, ref.steps)
+    return _payload(game, ref.steps)
 
 
-@app.post("/api/reset")
-async def reset_game():
-    """Reset to the initial dealt state. Returns new state if successful."""
-    if not game.reset():
-        raise HTTPException(400, "Nothing to reset")
-    return game.get_state()
+@app.post("/api/move")
+def make_move(req: MoveRequest):
+    """Apply a move to the replayed position. Returns the new state and steps."""
+    game = _replay(req.seed, req.steps)
+    action, animation = _user_action(game, req.move, req.auto_play)
+    steps = [*req.steps, action]
+    return _payload(game, steps, moves=animation)
 
 
-@app.get("/api/state")
-async def get_state():
-    """Get current game state."""
-    return game.get_state()
+@app.post("/api/undo")
+def undo_move(ref: GameRef):
+    """Drop the last user action (and its cascade) and replay the rest."""
+    if not ref.steps:
+        raise HTTPException(400, "Nothing to undo")
+    steps = ref.steps[:-1]
+    game = _replay(ref.seed, steps)
+    return _payload(game, steps, undone=ref.steps[-1].model_dump())
 
 
-@app.get("/api/check-win")
-async def check_win():
-    """Check if game is won."""
-    return {"win": game.is_win()}
+@app.post("/api/redo")
+def redo_move(req: RedoRequest):
+    """Re-apply an action the client undid, validated against the position."""
+    if req.action is None:
+        raise HTTPException(400, "Nothing to redo")
+    game = _replay(req.seed, req.steps)
+    _apply_action(game, req.action)
+    steps = [*req.steps, req.action]
+    return _payload(game, steps)
 
 
-@app.get("/api/can-auto-resolve")
-async def can_auto_resolve():
-    """Check if the remaining game can be solved without any decisions."""
+@app.post("/api/hint")
+def hint(ref: GameRef):
+    """Return one concrete recommended move, plus a human-readable reason."""
+    game = _replay(ref.seed, ref.steps)
+    move = game.suggest_move()
+    if not move:
+        return {"move": None, "message": "No legal moves left."}
+    return {"move": move, "message": move.get("reason", "")}
+
+
+@app.post("/api/check-win")
+def check_win(ref: GameRef):
+    """Check if the position is won."""
+    return {"win": _replay(ref.seed, ref.steps).is_win()}
+
+
+@app.post("/api/can-auto-resolve")
+def can_auto_resolve(ref: GameRef):
+    """Check if the remaining game can be finished without decisions."""
+    game = _replay(ref.seed, ref.steps)
     if game.is_win():
         return {"canAutoResolve": False, "reason": "already_won"}
     return {"canAutoResolve": game.can_dummy_resolve()}
 
 
 @app.post("/api/auto-resolve")
-async def auto_resolve():
-    """Automatically move all cards to foundations if dummy resolution is possible.
-    Returns the new game state and the list of moves made."""
+def auto_resolve(ref: GameRef):
+    """Finish the game when no decisions remain. Recorded as one action."""
+    game = _replay(ref.seed, ref.steps)
     if game.is_win():
         raise HTTPException(400, "Game already won")
     if not game.can_dummy_resolve():
         raise HTTPException(400, "Cannot auto-resolve: cards are blocked")
-    moves = game.dummy_resolve()
-    state = game.get_state()
-    state["autoResolveMoves"] = moves
-    return state
+
+    game.last_moves = []
+    game.dummy_resolve()
+    recorded = game.last_moves
+    game.last_moves = []
+    if not recorded:
+        raise HTTPException(400, "Cannot auto-resolve: nothing to move")
+
+    action = Action(move=_spec(recorded[0]), auto=[_spec(step) for step in recorded[1:]])
+    steps = [*ref.steps, action]
+    animation = [{**recorded[0], "auto": False}, *[{**step, "auto": True} for step in recorded[1:]]]
+    return _payload(game, steps, moves=animation, autoResolveMoves=animation)
 
 
-@app.get("/api/can-partial-resolve")
-async def can_partial_resolve():
-    """Check if at least one card can be safely auto-moved to a foundation."""
-    return {"canPartialResolve": game.can_partial_resolve()}
+@app.post("/api/can-partial-resolve")
+def can_partial_resolve(ref: GameRef):
+    """Check if at least one card can be safely moved to a foundation."""
+    return {"canPartialResolve": _replay(ref.seed, ref.steps).can_partial_resolve()}
 
 
 @app.post("/api/partial-resolve")
-async def partial_resolve():
-    """Perform a partial auto-solve: safely move cards to foundations.
-    Returns the new game state and the list of moves made."""
+def partial_resolve(ref: GameRef):
+    """Play every safe foundation move. Recorded as one action."""
+    game = _replay(ref.seed, ref.steps)
     if game.is_win():
         raise HTTPException(400, "Game already won")
-    moves = game.partial_resolve()
-    state = game.get_state()
-    state["partialResolveMoves"] = moves
-    state["partialResolveCount"] = len(moves)
-    return state
+
+    game.last_moves = []
+    game.partial_resolve()
+    recorded = game.last_moves
+    game.last_moves = []
+    if not recorded:
+        return _payload(game, ref.steps, moves=[], partialResolveMoves=[], partialResolveCount=0)
+
+    action = Action(move=_spec(recorded[0]), auto=[_spec(step) for step in recorded[1:]])
+    steps = [*ref.steps, action]
+    animation = [{**recorded[0], "auto": False}, *[{**step, "auto": True} for step in recorded[1:]]]
+    return _payload(
+        game,
+        steps,
+        moves=animation,
+        partialResolveMoves=animation,
+        partialResolveCount=len(animation),
+    )
 
 
-@app.get("/api/solvability-status")
-async def solvability_status():
-    """Analyze the current position and return a solvability assessment."""
-    return game.solvability_status()
+@app.post("/api/solvability-status")
+def solvability_status(ref: GameRef):
+    """Analyze the replayed position and return a solvability assessment."""
+    return _replay(ref.seed, ref.steps).solvability_status()
 
 
-class SolvabilityPathQuery(BaseModel):
-    depth: int = 4
-    max_nodes: int = 5000
+@app.post("/api/solvability-path")
+def solvability_path(req: PathRequest):
+    """Run a bounded horizon search from the replayed position.
 
-
-@app.get("/api/solvability-path")
-async def solvability_path(depth: int = 4, max_nodes: int = 5000):
+    ``depth`` and ``max_nodes`` are clamped by the request model so a public
+    caller cannot turn a hint into a CPU burn.
     """
-    Run the DFS horizon search and return whether a sequence of *depth*
-    legal moves exists from the current position.
+    game = _replay(req.seed, req.steps)
+    return game.has_solvability_path(max_depth=req.depth, max_nodes=req.max_nodes)
 
-    Query parameters:
-      depth      — Number of moves to look ahead (default 4).
-      max_nodes  — Maximum game states to explore (default 5000).
 
-    Returns the same dict as GameState.has_solvability_path().
+# ---------------------------------------------------------------------------
+# Hardening
+#
+# The app is deployed behind a reverse proxy on a LAN or on the internet, with
+# no accounts of its own. What it can do without one: bound request cost, cap
+# the body, refuse to be framed, and not leak a shared board (it has none).
+# Authentication, TLS and per-user policy belong to the proxy in front.
+# ---------------------------------------------------------------------------
+
+RATE_LIMIT = int(os.environ.get("FREECELL_RATE_LIMIT", "240"))  # requests/minute per client
+TRUST_PROXY = bool(os.environ.get("FREECELL_TRUST_PROXY"))
+
+CSP = (
+    "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; "
+    "connect-src 'self'; font-src 'self'; media-src 'none'; object-src 'none'; "
+    "frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+)
+SECURITY_HEADERS = {
+    "Content-Security-Policy": CSP,
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    "Referrer-Policy": "no-referrer",
+    "Cross-Origin-Opener-Policy": "same-origin",
+}
+
+_hits: dict = {}
+_hits_lock = threading.Lock()
+
+
+def _client_ip(request: Request) -> str:
+    """Client identity for rate limiting.
+
+    ``X-Forwarded-For`` is only believed when FREECELL_TRUST_PROXY is set,
+    because any client can send that header. Behind the proxy, set it.
     """
-    return game.has_solvability_path(max_depth=depth, max_nodes=max_nodes)
+    if TRUST_PROXY:
+        forwarded = request.headers.get("x-forwarded-for")
+        if forwarded:
+            return forwarded.split(",")[0].strip()
+    return request.client.host if request.client else "unknown"
+
+
+def _allow(ip: str) -> bool:
+    """Sliding one-minute window per client. Cheap, in-process, no dependency."""
+    now = time.monotonic()
+    with _hits_lock:
+        window = [t for t in _hits.get(ip, ()) if now - t < 60.0]
+        if len(window) >= RATE_LIMIT:
+            _hits[ip] = window
+            return False
+        window.append(now)
+        _hits[ip] = window
+        if len(_hits) > 4096:  # keep the table bounded under address churn
+            _hits.pop(next(iter(_hits)))
+    return True
+
+
+@app.middleware("http")
+async def _guard(request: Request, call_next):
+    if request.url.path.startswith("/api/") and request.url.path != "/api/health":
+        length = request.headers.get("content-length")
+        if length and length.isdigit() and int(length) > MAX_BODY_BYTES:
+            return JSONResponse({"detail": "request too large"}, status_code=413)
+        if RATE_LIMIT and not _allow(_client_ip(request)):
+            return JSONResponse({"detail": "too many requests"}, status_code=429, headers={"Retry-After": "5"})
+
+    response = await call_next(request)
+    for name, value in SECURITY_HEADERS.items():
+        response.headers.setdefault(name, value)
+    https = request.url.scheme == "https" or (
+        TRUST_PROXY and request.headers.get("x-forwarded-proto", "").split(",")[0].strip() == "https"
+    )
+    if https:
+        response.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+    return response
 
 
 # Serve static frontend files from root

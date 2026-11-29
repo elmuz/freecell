@@ -45,27 +45,35 @@ export class Store extends EventTarget {
     this.stoppedAt = 0;
     this.message = '';
     this.saved = loadSave();
+
+    // The stateless reference: which deal this is, and what was played on it.
+    // Every request carries it, so the server never owns a board.
+    this.seed = null;
+    this.actions = [];
+    this.redoStack = [];
+  }
+
+  /** `{seed, steps}` — the whole position, in the shape the API expects. */
+  ref() {
+    return { seed: this.seed, steps: this.actions };
   }
 
   // ---------------------------------------------------------------- lifecycle
 
   async boot() {
     const save = this.saved;
-    if (save?.state && !save.state.win) {
+    if (save) {
       try {
-        const state = await this.api.restore({
-          freeCells: save.state.freeCells,
-          foundations: save.state.foundations,
-          tableau: save.state.tableau,
-          gameNumber: save.state.gameNumber || 0,
-          seed: save.state.seed || 0,
-        });
+        const state = await this.api.restore({ seed: save.seed, steps: save.steps });
+        this.seed = state.seed;
+        this.actions = state.steps || [];
         this.startedAt = this.now() - (save.elapsedMs || 0);
-        this._setState({ ...state, moveCount: 0 }, 'restore');
+        this._setState(state, 'restore');
         this.emit('restored');
         return;
       } catch {
-        /* stale save: fall through to a fresh deal */
+        /* stale or tampered save: fall through to a fresh deal */
+        this.clearSession();
       }
     }
     await this.deal();
@@ -74,6 +82,9 @@ export class Store extends EventTarget {
   async deal(seed) {
     this.clearSession();
     const state = await this.api.deal(seed);
+    this.seed = state.seed;
+    this.actions = state.steps || [];
+    this.redoStack = [];
     this.startedAt = this.now();
     this.stoppedAt = 0;
     this.hasWon = false;
@@ -103,15 +114,20 @@ export class Store extends EventTarget {
     this.busy = true;
     this.emit('busy', { busy: true });
     try {
-      const next = await this.api.move({
-        source_type: src.type,
-        source_idx: src.index,
-        target_type: dst.type,
-        target_idx: dst.index,
-        num_cards: numCards,
-        auto_play: this.settings.autoPlay,
-      });
+      const next = await this.api.move(
+        this.ref(),
+        {
+          source_type: src.type,
+          source_idx: src.index,
+          target_type: dst.type,
+          target_idx: dst.index,
+          num_cards: numCards,
+        },
+        this.settings.autoPlay,
+      );
       const steps = next.moves || [];
+      this.actions = next.steps || [];
+      this.redoStack = [];
       this._setState(next);
       this.emit('moved', { steps });
       return true;
@@ -125,10 +141,13 @@ export class Store extends EventTarget {
   }
 
   async undo() {
-    if (this.busy || !this.state?.canUndo) return false;
+    if (this.busy || !this.actions.length) return false;
     this.busy = true;
     try {
-      this._setState(await this.api.undo());
+      const next = await this.api.undo(this.ref());
+      this.actions = next.steps || [];
+      if (next.undone) this.redoStack.push(next.undone);
+      this._setState(next);
       this.emit('undone');
       return true;
     } catch (err) {
@@ -140,10 +159,14 @@ export class Store extends EventTarget {
   }
 
   async redo() {
-    if (this.busy || !this.state?.canRedo) return false;
+    if (this.busy || !this.redoStack.length) return false;
+    const action = this.redoStack[this.redoStack.length - 1];
     this.busy = true;
     try {
-      this._setState(await this.api.redo());
+      const next = await this.api.redo(this.ref(), action);
+      this.redoStack.pop();
+      this.actions = next.steps || [];
+      this._setState(next);
       this.emit('redone');
       return true;
     } catch (err) {
@@ -157,7 +180,7 @@ export class Store extends EventTarget {
   async hint() {
     if (this.busy || !this.state) return null;
     try {
-      const { move, message } = await this.api.hint();
+      const { move, message } = await this.api.hint(this.ref());
       this.hintMove = move || null;
       this.message = message || '';
       this.emit('hint', { move: this.hintMove, message: this.message });
@@ -292,6 +315,9 @@ export class Store extends EventTarget {
 
   _setState(state, reason = 'update') {
     const wasWin = this.hasWon;
+    // The undo flag is the server's (it owns the action list); redo is only
+    // known here, because the undone action lives in the browser.
+    state.canRedo = this.redoStack.length > 0;
     this.state = state;
     this.selection = null;
     this.hasWon = Boolean(state.win) || isWin(state);
@@ -301,7 +327,12 @@ export class Store extends EventTarget {
       clearSession();
     }
     if (!this.hasWon) {
-      saveSession({ state, elapsedMs: this.elapsedMs(), savedAt: this.now() });
+      saveSession({
+        seed: this.seed,
+        steps: this.actions,
+        elapsedMs: this.elapsedMs(),
+        savedAt: this.now(),
+      });
     }
     this.emit('state', { state, reason });
     if (this.hasWon && !wasWin) this.emit('win', { state, stats: this.stats, elapsedMs: this.elapsedMs() });

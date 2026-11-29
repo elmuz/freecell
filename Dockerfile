@@ -6,9 +6,10 @@
 #   docker build -t localhost/freecell:dev .
 #   docker run --rm -p 8000:8000 localhost/freecell:dev
 #
-# The engine keeps the game in a module-level singleton and serialises every
-# mutation with a single asyncio.Lock, so the image runs exactly one uvicorn
-# worker. Two workers would mean two different games behind the same URL.
+# The engine keeps no game: every request carries the deal and the actions
+# played, and the server replays them. Workers and replicas are therefore
+# interchangeable, and two players never share a board. One worker is still the
+# right default for a LAN-sized table (each request replays its own history).
 #
 # Base image pinned to the multi-platform index digest, not the mutable tag:
 # a rebuild of the same revision cannot silently pick up a different Python.
@@ -48,8 +49,12 @@ USER freecell
 
 EXPOSE 8000
 
-# /api/state is a read-only GET: safe to poll, and it proves the engine loaded.
+# /api/health touches no game (there is none): safe to poll.
 HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
-    CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/state', timeout=2)"]
+    CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=2)"]
 
-CMD [".venv/bin/uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "1"]
+# --proxy-headers lets uvicorn believe X-Forwarded-* from the reverse proxy that
+# terminates TLS, but only from the addresses in FORWARDED_ALLOW_IPS (default:
+# loopback). Set it to the proxy's network when they are separate containers.
+CMD [".venv/bin/uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000", \
+     "--workers", "1", "--proxy-headers"]

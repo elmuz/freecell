@@ -3,92 +3,93 @@ API endpoint tests for FreeCell backend.
 Tests the FastAPI endpoints with TestClient.
 """
 
-import pytest
-from fastapi.testclient import TestClient
-
-from main import app
-
-
-@pytest.fixture
-def client():
-    return TestClient(app)
-
 
 class TestDealEndpoint:
-    def test_deal_returns_200(self, client):
-        resp = client.post("/api/deal")
+    def test_deal_returns_200(self, browser):
+        resp = browser.deal()
         assert resp.status_code == 200
 
-    def test_deal_returns_8_tableau_columns(self, client):
-        data = client.post("/api/deal").json()
+    def test_deal_returns_8_tableau_columns(self, browser):
+        data = browser.deal().json()
         assert len(data["tableau"]) == 8
 
-    def test_deal_distributes_52_cards(self, client):
-        data = client.post("/api/deal").json()
+    def test_deal_distributes_52_cards(self, browser):
+        data = browser.deal().json()
         total = sum(len(col) for col in data["tableau"])
         assert total == 52
 
-    def test_deal_returns_4_free_cells(self, client):
-        data = client.post("/api/deal").json()
+    def test_deal_returns_4_free_cells(self, browser):
+        data = browser.deal().json()
         assert len(data["freeCells"]) == 4
         assert all(c is None for c in data["freeCells"])
 
-    def test_deal_returns_4_empty_foundations(self, client):
-        data = client.post("/api/deal").json()
+    def test_deal_returns_4_empty_foundations(self, browser):
+        data = browser.deal().json()
         assert len(data["foundations"]) == 4
         assert all(len(f) == 0 for f in data["foundations"])
 
 
 class TestMoveEndpoint:
-    def test_valid_move_tableau_to_freecell(self, client):
-        client.post("/api/deal")
-        state = client.get("/api/state").json()
+    def test_valid_move_tableau_to_freecell(self, browser):
+        browser.deal()
+        state = browser.state().json()
         # Find first non-empty tableau column
         for i, col in enumerate(state["tableau"]):
             if col:
-                resp = client.post(
-                    "/api/move",
-                    json={
+                resp = browser.move(
+                    {
                         "source_type": "tableau",
                         "source_idx": i,
                         "target_type": "freecell",
                         "target_idx": 0,
-                    },
+                    }
                 )
                 assert resp.status_code == 200
                 break
 
-    def test_invalid_move_from_empty_freecell(self, client):
-        client.post("/api/deal")
-        resp = client.post(
-            "/api/move",
-            json={
+    def test_invalid_move_from_empty_freecell(self, browser):
+        browser.deal()
+        resp = browser.move(
+            {
                 "source_type": "freecell",
                 "source_idx": 0,
                 "target_type": "freecell",
                 "target_idx": 1,
-            },
+            }
         )
         assert resp.status_code == 400
 
-    def test_invalid_move_returns_400(self, client):
-        client.post("/api/deal")
-        resp = client.post(
-            "/api/move",
-            json={
+    def test_unknown_pile_type_is_a_validation_error(self, browser):
+        browser.deal()
+        resp = browser.move(
+            {
                 "source_type": "invalid",
                 "source_idx": 0,
                 "target_type": "tableau",
                 "target_idx": 0,
-            },
+            }
         )
-        assert resp.status_code == 400
+        # 400 means "illegal move", 422 means "not a move at all". A pile type
+        # the engine has never heard of is the second kind.
+        assert resp.status_code == 422
+
+    def test_out_of_range_index_is_a_validation_error(self, browser):
+        browser.deal()
+        resp = browser.move(
+            {
+                "source_type": "tableau",
+                "source_idx": 99,
+                "target_type": "freecell",
+                "target_idx": 0,
+            }
+        )
+        assert resp.status_code == 422
 
 
 class TestStateEndpoint:
-    def test_get_state(self, client):
-        client.post("/api/deal")
-        resp = client.get("/api/state")
+    def test_get_state(self, browser):
+        browser.deal()
+        resp = browser.state()
         assert resp.status_code == 200
         data = resp.json()
         assert "tableau" in data
@@ -97,68 +98,66 @@ class TestStateEndpoint:
 
 
 class TestCheckWinEndpoint:
-    def test_not_win_on_new_game(self, client):
-        client.post("/api/deal")
-        resp = client.get("/api/check-win")
+    def test_not_win_on_new_game(self, browser):
+        browser.deal()
+        resp = browser.check_win()
         assert resp.json()["win"] is False
 
-    def test_not_win_on_fresh_state(self, client):
-        resp = client.get("/api/check-win")
-        assert resp.json()["win"] is False
+    def test_a_position_is_required(self, browser):
+        # There is no server-side board to ask about: without a deal and an
+        # action list there is nothing to replay, and that is a bad request.
+        assert browser.check_win().status_code == 422
 
 
 class TestResetEndpoint:
-    def test_reset_returns_200_after_moves(self, client):
-        """Reset after making moves should restore to initial deal."""
-        client.post("/api/deal")
-        state = client.get("/api/state").json()
-        for i, col in enumerate(state["tableau"]):
+    def test_restart_returns_to_the_same_deal(self, browser):
+        """Re-dealing the same seed is the reset; the server has nothing to reset."""
+        browser.deal(4242)
+        before = browser.state().json()
+        for i, col in enumerate(before["tableau"]):
             if col:
-                client.post(
-                    "/api/move",
-                    json={
+                browser.move(
+                    {
                         "source_type": "tableau",
                         "source_idx": i,
                         "target_type": "freecell",
                         "target_idx": 0,
-                    },
+                    }
                 )
                 break
-        resp = client.post("/api/reset")
+        resp = browser.reset()
         assert resp.status_code == 200
-
-    def test_reset_returns_400_on_fresh_game(self, client):
-        """Reset on a fresh game (no moves made) should return 400."""
-        client.post("/api/deal")
-        resp = client.post("/api/reset")
-        assert resp.status_code == 400
+        after = resp.json()
+        assert after["gameNumber"] == before["gameNumber"]
+        assert after["tableau"] == before["tableau"]
+        assert after["steps"] == []
 
 
 class TestAutoResolveEndpoints:
-    def test_can_auto_resolve_returns_false_on_fresh_deal(self, client):
+    def test_can_auto_resolve_returns_false_on_fresh_deal(self, browser):
         """A fresh deal usually can't be auto-resolved (cards aren't in order)."""
-        client.post("/api/deal")
-        resp = client.get("/api/can-auto-resolve")
+        browser.deal()
+        resp = browser.can_auto_resolve()
         assert resp.status_code == 200
         assert resp.json()["canAutoResolve"] is False
 
-    def test_auto_resolve_fails_on_fresh_deal(self, client):
+    def test_auto_resolve_fails_on_fresh_deal(self, browser):
         """Auto-resolve should fail on a fresh deal (no simple sequence)."""
-        client.post("/api/deal")
-        resp = client.post("/api/auto-resolve")
+        browser.deal()
+        resp = browser.auto_resolve()
         assert resp.status_code == 400
 
-    def test_can_partial_resolve_on_fresh_deal(self, client):
+    def test_can_partial_resolve_on_fresh_deal(self, browser):
         """After a fresh deal, can-partial-resolve and partial-resolve work."""
-        client.post("/api/deal")
-        resp = client.get("/api/can-partial-resolve")
+        browser.deal()
+        resp = browser.can_partial_resolve()
         assert resp.status_code == 200
         assert isinstance(resp.json()["canPartialResolve"], bool)
 
-    def test_partial_resolve_foundation_moves(self, client):
+    def test_partial_resolve_foundation_moves(self, browser):
         """Partial resolve should safely move aces to foundations."""
-        client.post("/api/deal")
-        resp = client.post("/api/partial-resolve")
+        browser.deal()
+        resp = browser.partial_resolve()
         assert resp.status_code == 200
         data = resp.json()
         assert "partialResolveMoves" in data
@@ -166,19 +165,19 @@ class TestAutoResolveEndpoints:
 
 
 class TestSolvabilityStatusEndpoint:
-    def test_solvability_status_on_fresh_deal(self, client):
+    def test_solvability_status_on_fresh_deal(self, browser):
         """Solvability status on a fresh deal should not be deadlocked."""
-        client.post("/api/deal")
-        resp = client.get("/api/solvability-status")
+        browser.deal()
+        resp = browser.solvability_status()
         assert resp.status_code == 200
         data = resp.json()
         assert data["deadlocked"] is False
         assert "solvable" in data
 
-    def test_solvability_path_endpoint(self, client):
+    def test_solvability_path_endpoint(self, browser):
         """Solvability path endpoint should return hasPath and nodesExplored."""
-        client.post("/api/deal")
-        resp = client.get("/api/solvability-path")
+        browser.deal()
+        resp = browser.solvability_path()
         assert resp.status_code == 200
         data = resp.json()
         assert "hasPath" in data
@@ -186,78 +185,76 @@ class TestSolvabilityStatusEndpoint:
 
 
 class TestUndoRedoEndpoints:
-    def test_undo_returns_200_after_move(self, client):
-        client.post("/api/deal")
-        state = client.get("/api/state").json()
+    def test_undo_returns_200_after_move(self, browser):
+        browser.deal()
+        state = browser.state().json()
         for i, col in enumerate(state["tableau"]):
             if col:
-                client.post(
-                    "/api/move",
-                    json={
+                browser.move(
+                    {
                         "source_type": "tableau",
                         "source_idx": i,
                         "target_type": "freecell",
                         "target_idx": 0,
-                    },
+                    }
                 )
                 break
-        resp = client.post("/api/undo")
+        resp = browser.undo()
         assert resp.status_code == 200
 
-    def test_undo_returns_400_when_nothing_to_undo(self, client):
-        client.post("/api/deal")
-        resp = client.post("/api/undo")
+    def test_undo_returns_400_when_nothing_to_undo(self, browser):
+        browser.deal()
+        resp = browser.undo()
         assert resp.status_code == 400
 
-    def test_redo_returns_200_after_undo(self, client):
-        client.post("/api/deal")
-        state = client.get("/api/state").json()
+    def test_redo_returns_200_after_undo(self, browser):
+        browser.deal()
+        state = browser.state().json()
         for i, col in enumerate(state["tableau"]):
             if col:
-                client.post(
-                    "/api/move",
-                    json={
+                browser.move(
+                    {
                         "source_type": "tableau",
                         "source_idx": i,
                         "target_type": "freecell",
                         "target_idx": 0,
-                    },
+                    }
                 )
                 break
-        client.post("/api/undo")
-        resp = client.post("/api/redo")
+        browser.undo()
+        resp = browser.redo()
         assert resp.status_code == 200
 
-    def test_redo_returns_400_when_nothing_to_redo(self, client):
-        client.post("/api/deal")
-        resp = client.post("/api/redo")
+    def test_redo_returns_400_when_nothing_to_redo(self, browser):
+        browser.deal()
+        resp = browser.redo()
         assert resp.status_code == 400
 
-    def test_undo_restores_card_position(self, client):
-        client.post("/api/deal")
-        state_before = client.get("/api/state").json()
+    def test_undo_restores_card_position(self, browser):
+        browser.deal()
+        state_before = browser.state().json()
         # Find first non-empty column and move its top card
         for i, col in enumerate(state_before["tableau"]):
             if col:
-                client.post(
-                    "/api/move",
-                    json={
+                browser.move(
+                    {
                         "source_type": "tableau",
                         "source_idx": i,
                         "target_type": "freecell",
                         "target_idx": 0,
-                    },
+                    }
                 )
                 break
         # Undo
-        state_after_undo = client.post("/api/undo").json()
+        state_after_undo = browser.undo().json()
         # The card should be back in the tableau
         total_tableau = sum(len(c) for c in state_after_undo["tableau"])
         assert total_tableau == 52
 
-    def test_state_includes_can_undo_can_redo(self, client):
-        client.post("/api/deal")
-        state = client.get("/api/state").json()
+    def test_undo_hands_back_the_undone_action(self, browser):
+        """canUndo is the server's; the redo stack is the browser's."""
+        browser.deal()
+        state = browser.state().json()
         assert "canUndo" in state
         assert "canRedo" in state
         assert state["canUndo"] is False
@@ -265,21 +262,22 @@ class TestUndoRedoEndpoints:
         # Make a move
         for i, col in enumerate(state["tableau"]):
             if col:
-                client.post(
-                    "/api/move",
-                    json={
+                browser.move(
+                    {
                         "source_type": "tableau",
                         "source_idx": i,
                         "target_type": "freecell",
                         "target_idx": 0,
-                    },
+                    }
                 )
                 break
-        state = client.get("/api/state").json()
+        state = browser.state().json()
         assert state["canUndo"] is True
         assert state["canRedo"] is False
-        # Undo
-        client.post("/api/undo")
-        state = client.get("/api/state").json()
-        assert state["canUndo"] is False
-        assert state["canRedo"] is True
+        # Undo returns the action it dropped, which is what the browser keeps
+        # to offer a redo; the server itself holds no redo stack.
+        undone = browser.undo().json()
+        assert undone["canUndo"] is False
+        assert undone["canRedo"] is False
+        assert undone["undone"]["move"]["source_type"] == "tableau"
+        assert browser.redo_stack and len(browser.redo_stack) == 1

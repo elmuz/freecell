@@ -143,9 +143,17 @@ def free_port() -> int:
         return int(s.getsockname()[1])
 
 
-def api_state(base: str) -> dict:
-    with urllib.request.urlopen(base + "/api/state", timeout=5) as resp:
-        return json.load(resp)
+def page_state(page) -> dict:
+    """The position as the browser holds it.
+
+    The server keeps no game any more, so the audit reads the store the UI is
+    actually rendering instead of asking the backend what it thinks.
+    """
+    return page.evaluate("() => globalThis.freecell.store.state")
+
+
+def wait_ready(page, timeout: int = 5000) -> None:
+    page.wait_for_function("() => Boolean(globalThis.freecell?.store?.state)", timeout=timeout)
 
 
 def shape(state: dict) -> tuple:
@@ -363,6 +371,7 @@ def run(args: argparse.Namespace) -> int:
                 )
                 page.on("pageerror", lambda e: console_errors.append(f"pageerror: {e}"))
                 page.goto(base, wait_until="networkidle")
+                wait_ready(page)
                 page.wait_for_timeout(args.settle)
                 geo = page.evaluate(JS_GEOMETRY)
                 audit_layout(report, geo, f"{width}x{height}")
@@ -381,6 +390,7 @@ def run(args: argparse.Namespace) -> int:
             page.on("console", lambda m: console_errors.append(f"{m.type}: {m.text}") if m.type == "error" else None)
             page.on("pageerror", lambda e: console_errors.append(f"pageerror: {e}"))
             page.goto(base, wait_until="networkidle")
+            wait_ready(page)
             page.wait_for_timeout(args.settle)
             page.evaluate("() => window.freecell.store.deal(12345)")
             settle(page)
@@ -406,16 +416,16 @@ def run(args: argparse.Namespace) -> int:
                     f"{glow['legal']} legal pile(s), {glow['marked']} card(s) marked",
                 )
                 shot("03b-legal-targets")
-                before = shape(api_state(base))
+                before = shape(page_state(page))
                 page.mouse.click(*found["dest"])
                 page.wait_for_timeout(500)
-                moved = shape(api_state(base)) != before
+                moved = shape(page_state(page)) != before
                 report.check("click source then click destination moves the card", moved)
                 shot("04-click-move")
                 if moved:
                     page.keyboard.press("Control+z")
                     page.wait_for_timeout(400)
-                    report.check("Ctrl+Z undoes the click-move", shape(api_state(base)) == before)
+                    report.check("Ctrl+Z undoes the click-move", shape(page_state(page)) == before)
 
                 # A slow second click on the same card cancels instead of moving.
                 page.mouse.click(*found["source"])
@@ -424,7 +434,7 @@ def run(args: argparse.Namespace) -> int:
                 page.wait_for_timeout(250)
                 selected = page.evaluate("() => document.querySelectorAll('#table .card.selected').length")
                 report.check("clicking the selected card again deselects it", selected == 0)
-                report.check("the second click does not move anything", shape(api_state(base)) == before)
+                report.check("the second click does not move anything", shape(page_state(page)) == before)
 
             print("\nlegal target preview:")
             occupied = find_occupied_target(page)
@@ -441,22 +451,22 @@ def run(args: argparse.Namespace) -> int:
                 report.check("a card that can land on a pile glows on the destination card", False, "no scenario")
 
             print("\nkeyboard:")
-            before = layout_shape(api_state(base))
+            before = layout_shape(page_state(page))
             page.keyboard.press("F2")
             page.wait_for_timeout(700)
             settle(page)
-            report.check("F2 deals a new game", layout_shape(api_state(base)) != before)
-            before = layout_shape(api_state(base))
+            report.check("F2 deals a new game", layout_shape(page_state(page)) != before)
+            before = layout_shape(page_state(page))
             page.keyboard.press("F3")
             page.wait_for_timeout(700)
             settle(page)
-            report.check("F3 restarts the same deal", layout_shape(api_state(base)) == before)
+            report.check("F3 restarts the same deal", layout_shape(page_state(page)) == before)
             shot("05-after-keys")
 
             print("\nkeyboard-only play:")
             page.evaluate("() => window.freecell.store.deal(5150)")
             settle(page)
-            before = shape(api_state(base))
+            before = shape(page_state(page))
             page.keyboard.press("1")  # focus column 1
             page.keyboard.press("Enter")  # select its top card
             selected = page.evaluate("() => document.querySelectorAll('#table .card.selected').length")
@@ -469,7 +479,7 @@ def run(args: argparse.Namespace) -> int:
             page.keyboard.press(" ")  # Space: smart move
             page.wait_for_timeout(600)
             settle(page)
-            report.check("Space sends the selected card home", shape(api_state(base)) != before)
+            report.check("Space sends the selected card home", shape(page_state(page)) != before)
             page.keyboard.press("Escape")
             report.check(
                 "Escape clears the selection",
@@ -486,12 +496,12 @@ def run(args: argparse.Namespace) -> int:
             print("\ndouble-click:")
             page.evaluate("() => window.freecell.store.deal(777)")
             settle(page)
-            before = shape(api_state(base))
+            before = shape(page_state(page))
             point = card_point(page, 0)
             if point:
                 page.mouse.dblclick(*point)
                 page.wait_for_timeout(700)
-                report.check("double-click moves a card", shape(api_state(base)) != before)
+                report.check("double-click moves a card", shape(page_state(page)) != before)
             shot("07-dblclick")
 
             print("\ndrag:")
@@ -501,7 +511,7 @@ def run(args: argparse.Namespace) -> int:
             if found:
                 page.keyboard.press("Escape")
                 page.wait_for_timeout(100)
-                before = shape(api_state(base))
+                before = shape(page_state(page))
                 src = found["source"]
                 dst = found["dest"]
                 page.mouse.move(*src)
@@ -567,8 +577,8 @@ def run(args: argparse.Namespace) -> int:
                 page.wait_for_timeout(600)
                 report.check(
                     "pointer drag moves the card",
-                    shape(api_state(base)) != before,
-                    f"{before} -> {shape(api_state(base))}",
+                    shape(page_state(page)) != before,
+                    f"{before} -> {shape(page_state(page))}",
                 )
                 shot("09-after-drag")
             else:
@@ -577,17 +587,17 @@ def run(args: argparse.Namespace) -> int:
             print("\nresume after reload:")
             page.evaluate("() => window.freecell.store.deal(4242)")
             settle(page)
-            saved = layout_shape(api_state(base))
+            saved = layout_shape(page_state(page))
             page.reload(wait_until="networkidle")
             settle(page)
-            restored = layout_shape(api_state(base))
+            restored = layout_shape(page_state(page))
             report.check("reload resumes the saved position", restored == saved, str(restored[0]))
             shot("10-resumed")
 
             print("\nanimation:")
             page.evaluate("() => window.freecell.store.deal(31337)")
             settle(page)
-            before = shape(api_state(base))
+            before = shape(page_state(page))
             point = card_point(page, 0)
             if point:
                 page.mouse.dblclick(*point)
