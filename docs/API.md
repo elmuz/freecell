@@ -51,6 +51,11 @@ The reference is also the whole session state. The browser keeps it in
 | POST | `/api/partial-resolve` | reference | state + one action of safe foundation moves |
 | POST | `/api/solvability-status` | reference | position assessment |
 | POST | `/api/solvability-path` | reference + `depth` + `max_nodes` | horizon search result |
+| GET | `/api/records/status` | — | `{enabled}`; never opens the database |
+| POST | `/api/results` | `{name, seed, steps, elapsed_ms, hints_used?, undos?}` | `{player, result, duplicate, rank, seedBest}` |
+| POST | `/api/seed-history` | `{seed, name?}` | `{plays, players, best, attempts, mine}` |
+| POST | `/api/players/lookup` | `{name}` | `{player, games, bestMoves, bestTimeMs, recent}` |
+| GET | `/api/leaderboard/{moves\|games}?limit=10` | — | `{board, rows}`; one row per player |
 
 Everything that used to be a `GET` with implicit state is now a `POST` with an
 explicit reference, because a URL cannot carry a game.
@@ -71,7 +76,8 @@ an `auto` flag: what the table animates.
 | `400` | The request is well-formed but the engine refuses it: an illegal move, or a step list that does not replay |
 | `413` | Body larger than 512 KiB |
 | `422` | Not a valid request: unknown pile type, index out of range, seed or step count over the cap, unknown field |
-| `429` | Rate limit hit (default 240 requests/minute per client) |
+| `429` | Rate limit hit (default 240 requests/minute per client; 12/minute for `/api/results`) |
+| `503` | Records are disabled (`FREECELL_DB` unset) or the database is unusable; the game itself is unaffected |
 
 `422` on unknown fields is deliberate: a client still sending a v1 board gets a
 loud failure instead of silently losing the game.
@@ -86,6 +92,18 @@ loud failure instead of silently losing the game.
 | body | 512 KiB | bounds parse cost |
 | `depth` / `max_nodes` | 12 / 20 000 | a public caller cannot turn a hint into a CPU burn |
 | request rate | 240/min per client | the app has no accounts of its own |
+| result rate | 12/min per client | a submission replays a whole game |
+| name | 1-24 chars | letters/digits/space and `. ' - _`; stored display form is unique case-insensitively |
+| elapsed_ms | 0 - 24 h | a longer FreeCell game is a typo |
+
+## Records
+
+Records are opt-in (`FREECELL_DB`). A submission is replayed exactly like a
+move request: the action list must be legal *and* must win, or the answer is
+`400`. Moves are computed by the server (`user_moves = len(steps)`); the client
+does not get to claim them. `elapsed_ms` is stored with `time_verified = 0` and
+ranks nothing. Repeating the same `(player, seed, action list)` is idempotent:
+the answer is the existing row with `duplicate: true`.
 
 ## Cost
 

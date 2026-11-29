@@ -36,6 +36,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.request
 from dataclasses import dataclass, field
@@ -143,6 +144,14 @@ def free_port() -> int:
         return int(s.getsockname()[1])
 
 
+def menu_labels(page, menu: str = "Game") -> list[str]:
+    """Open one top-level menu, read its item labels, and close it again."""
+    page.get_by_role("button", name=menu, exact=True).click()
+    labels = page.eval_on_selector_all(".menu.open .menu-item .label", "(els) => els.map((el) => el.textContent)")
+    page.keyboard.press("Escape")
+    return [str(label) for label in labels]
+
+
 def page_state(page) -> dict:
     """The position as the browser holds it.
 
@@ -186,12 +195,13 @@ def locate_chromium() -> str | None:
     return None
 
 
-def start_server() -> tuple[subprocess.Popen, str]:
+def start_server(env_extra: dict[str, str] | None = None) -> tuple[subprocess.Popen, str]:
     port = free_port()
     base = f"http://127.0.0.1:{port}"
     proc = subprocess.Popen(
         ["uv", "run", "uvicorn", "main:app", "--port", str(port), "--log-level", "warning"],
         cwd=ROOT,
+        env={**os.environ, **(env_extra or {})},
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
     )
@@ -607,6 +617,162 @@ def run(args: argparse.Namespace) -> int:
                     anims = max(anims, page.evaluate("() => document.getAnimations().length"))
                 report.check("a move animates (cards in flight)", anims > 0, f"max {anims} animation(s)")
             shot("11-final")
+
+            print("\nrecords (off by default):")
+            labels = menu_labels(page, "Game")
+            report.check(
+                "no Records item when the server keeps no records",
+                not any("Records" in label for label in labels),
+                ", ".join(labels),
+            )
+            report.check(
+                "no seed-history chip when records are disabled",
+                page.evaluate("() => document.getElementById('chip-seed')?.hidden !== false"),
+            )
+
+            # ---- records enabled: a throwaway database, the real server -------
+            # The rows are written straight through the store, not through
+            # /api/results: a genuine 52-card win is a solver problem (ROADMAP
+            # A4). Verification has its own pytest coverage; this audits the UI
+            # that reads and renders the rows, and stubs the one submit call.
+            print("\nrecords (enabled):")
+            sys.path.insert(0, str(ROOT))
+            from records import Records  # noqa: PLC0415 - audit-only import
+
+            def audit_action(index: int) -> dict:
+                return {
+                    "move": {
+                        "source_type": "tableau",
+                        "source_idx": index % 8,
+                        "target_type": "freecell",
+                        "target_idx": 0,
+                        "num_cards": 1,
+                    },
+                    "auto": [],
+                }
+
+            db_dir = Path(tempfile.mkdtemp(prefix="freecell-audit-"))
+            db_path = db_dir / "freecell.db"
+            seeded = Records(db_path)
+            for name, seed, moves, elapsed in (
+                ("Ada", 617, 88, 192_000),
+                ("Ada", 5150, 102, 260_000),
+                ("Bob", 617, 140, 400_000),
+            ):
+                seeded.record(
+                    name=name,
+                    seed=seed,
+                    steps=[audit_action(i) for i in range(moves)],
+                    elapsed_ms=elapsed,
+                )
+            seeded.close()
+
+            proc2, base2 = start_server({"FREECELL_DB": str(db_path)})
+            try:
+                page2 = browser.new_page(viewport={"width": args.width, "height": args.height})
+                page2.on(
+                    "console", lambda m: console_errors.append(f"{m.type}: {m.text}") if m.type == "error" else None
+                )
+                page2.on("pageerror", lambda e: console_errors.append(f"pageerror: {e}"))
+                page2.goto(base2, wait_until="networkidle")
+                wait_ready(page2)
+                page2.wait_for_timeout(args.settle)
+
+                report.check(
+                    "Records is offered when the server keeps records",
+                    any("Records" in label for label in menu_labels(page2, "Game")),
+                )
+
+                page2.evaluate("() => window.freecell.store.deal(617)")
+                settle(page2)
+                page2.wait_for_function("() => !document.getElementById('chip-seed')?.hidden", timeout=4000)
+                chip = page2.inner_text("#chip-seed")
+                report.check("the seed chip summarises the recorded deal", "88 moves" in chip, chip)
+
+                page2.get_by_role("button", name="Game", exact=True).click()
+                page2.locator(".menu.open .menu-item", has_text="Records").click()
+                page2.wait_for_selector("#records-body table tbody tr")
+                rows = page2.eval_on_selector_all(
+                    "#records-body table tbody tr",
+                    "(els) => els.map((tr) => [...tr.children].map((td) => td.textContent))",
+                )
+                report.check(
+                    "the moves board lists one best game per player",
+                    rows and rows[0][:3] == ["#1", "Ada", "88 moves"],
+                    " | ".join(" ".join(row) for row in rows[:2]),
+                )
+                page2.set_viewport_size({"width": 390, "height": 844})
+                page2.wait_for_timeout(200)
+                fits = page2.evaluate(
+                    "() => { const d = document.getElementById('dlg-records');"
+                    " const r = d.getBoundingClientRect();"
+                    " return r.left >= 0 && r.right <= innerWidth"
+                    " && document.documentElement.scrollWidth <= innerWidth; }"
+                )
+                report.check("the records dialog fits a portrait phone", fits)
+                page2.set_viewport_size({"width": args.width, "height": args.height})
+                page2.get_by_role("tab", name="Most games").click()
+                page2.wait_for_timeout(300)
+                games = page2.eval_on_selector_all(
+                    "#records-body table tbody tr",
+                    "(els) => els.map((tr) => [...tr.children].map((td) => td.textContent))",
+                )
+                report.check(
+                    "the games board orders by games solved",
+                    games and games[0][:3] == ["#1", "Ada", "2"],
+                    " | ".join(" ".join(row) for row in games[:2]),
+                )
+                shot_path = outdir / "12-records.png"
+                page2.screenshot(path=str(shot_path))
+                report.shots.append(shot_path)
+                page2.keyboard.press("Escape")
+
+                # Win the game on paper and check the offer, with the submit
+                # call stubbed: the dialog must work when the server says yes.
+                page2.route(
+                    "**/api/results",
+                    lambda route: route.fulfill(
+                        status=200,
+                        content_type="application/json",
+                        body=json.dumps(
+                            {
+                                "player": {"id": 1, "name": "Ada"},
+                                "result": {
+                                    "id": 9,
+                                    "seed": 617,
+                                    "moves": 88,
+                                    "timeMs": 192_000,
+                                    "createdAt": 1_700_000_000,
+                                },
+                                "duplicate": False,
+                                "rank": 1,
+                                "seedBest": {"player": "Ada", "moves": 88, "timeMs": 192_000},
+                            }
+                        ),
+                    ),
+                )
+                page2.evaluate(
+                    "() => { const s = globalThis.freecell.store; s.hasWon = false;"
+                    " s._setState({ ...s.state, win: true }, 'audit'); }"
+                )
+                page2.wait_for_selector("#dlg-win[open]")
+                offered = page2.eval_on_selector("#win-record", "(el) => !el.hidden")
+                report.check("the win dialog offers to record the game", offered)
+                page2.fill("#record-name", "Ada")
+                page2.click("#record-save")
+                page2.wait_for_function(
+                    "() => (document.getElementById('record-status')?.textContent || '').startsWith('You are')",
+                    timeout=4000,
+                )
+                status = page2.inner_text("#record-status")
+                report.check("a recorded result shows the player's placement", "1st" in status, status)
+                shot_path = outdir / "13-recorded.png"
+                page2.screenshot(path=str(shot_path))
+                report.shots.append(shot_path)
+                page2.close()
+            finally:
+                proc2.terminate()
+                proc2.wait(timeout=10)
 
             print("\nconsole:")
             hard = [e for e in console_errors if "favicon" not in e and "404" not in e]

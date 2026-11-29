@@ -378,6 +378,47 @@ body {
 .shortcuts td { padding: 6px 0; border-bottom: 1px dashed #ddd9cd; }
 .shortcuts tr:last-child td { border-bottom: 0; }
 
+/* ---------------------------------------------------------------- records */
+
+.dialog.wide { max-width: min(94vw, 620px); }
+.record-form {
+    margin-top: 14px;
+    padding-top: 12px;
+    border-top: 1px dashed #ddd9cd;
+}
+.record-form[hidden] { display: none; }
+.record-form .dialog-actions { margin-top: 10px; }
+.record-form p { margin: 8px 0 0; min-height: 1.2em; }
+.chip.record { max-width: 15em; overflow: hidden; text-overflow: ellipsis; }
+.chip.record[hidden] { display: none; }
+
+.tabs { display: flex; gap: 4px; margin: 4px 0 12px; flex-wrap: wrap; }
+.tab {
+    padding: 5px 10px;
+    font: inherit;
+    font-size: 13px;
+    color: #333;
+    background: #f1efe8;
+    border: 1px solid #c9c5b8;
+    border-radius: 999px;
+    cursor: pointer;
+}
+.tab[aria-pressed='true'] { background: #2563eb; border-color: #1d4ed8; color: #fff; }
+.tab:focus-visible { outline: 2px solid #3b82f6; outline-offset: 1px; }
+
+.records { width: 100%; border-collapse: collapse; font-size: 13px; }
+.records th {
+    text-align: left;
+    padding: 6px 10px 6px 0;
+    font-weight: 600;
+    color: #333;
+    border-bottom: 1px solid #c9c5b8;
+}
+.records td { padding: 6px 10px 6px 0; border-bottom: 1px dashed #ddd9cd; font-variant-numeric: tabular-nums; }
+.records tr:last-child td { border-bottom: 0; }
+.records-summary { font-weight: 600; }
+#records-body { overflow-x: auto; }
+
 .sr-only {
     position: absolute;
     width: 1px;
@@ -427,6 +468,11 @@ body.high-contrast .card { outline: 1px solid #000; }
     .btn { padding: 5px 8px; font-size: 12px; }
     #statusbar { gap: 5px; padding: 4px 6px; font-size: 11px; }
     .chip { padding: 2px 5px; }
+    /* The seed chip would push the status message off a phone; the Records
+       dialog carries the same information. */
+    .chip.record { display: none; }
+    .dialog-body { padding: 16px; }
+    .records th, .records td { padding-right: 8px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

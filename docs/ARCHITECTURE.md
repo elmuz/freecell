@@ -55,6 +55,22 @@ elapsed clock with it, so a reload - or a container restart - resumes exactly.
 Settings and statistics stay in `localStorage`: they belong to the person, the
 session belongs to the tab.
 
+### Records (optional)
+
+`records.py` is the one place that writes to disk: a small SQLite file behind
+`FREECELL_DB`. It stores no game. A row is a seed plus the winning action list,
+so the stored verdict can always be recomputed; the module never decides
+whether a result counts. That is `POST /api/results`, which replays the list
+through the same `_replay`/`move_card` path as every other endpoint and refuses
+anything that is not a won position. Moves are therefore verified; the clock is
+the client's report and ranks nothing.
+
+The database is optional at every layer: no path means `RecordsDisabled` and the
+app behaves exactly like 2.0.0, a broken path means a clean `503` on the four
+records endpoints, and no game endpoint touches it. With records enabled the
+SQLite file is the only shared state, so the deployment is one replica again;
+see [DEPLOYMENT.md](DEPLOYMENT.md#records-opt-in).
+
 ### Analysis
 
 `solvability_status()` reports deadlocks, buried same-suit cards and blocked
@@ -164,29 +180,31 @@ card at a position it no longer occupies.
 
 | Layer | Tool | What it proves |
 | --- | --- | --- |
-| Engine | pytest (188) | rules, move log, action grouping, replay validation, hints, analysis |
-| Pure JS | node:test (55) | rules mirror, pip geometry, layout fit, store behaviour |
-| Browser | `scripts/visual_check.py` (53) | real geometry at four viewports, click-to-move, drag, shortcuts, hint, reload/resume, animation, no console errors |
+| Engine | pytest (241) | rules, move log, action grouping, replay validation, hints, analysis |
+| Pure JS | node:test (70) | rules mirror, pip geometry, layout fit, store behaviour, records helpers |
+| Browser | `scripts/visual_check.py` (62) | real geometry at four viewports, click-to-move, drag, shortcuts, hint, reload/resume, animation, records UI, no console errors |
 | Protocol | `tests/test_stateless_api.py` | no shared board, forged lists refused, caps, rate limit, headers |
+| Records | `tests/test_records*.py` | opt-in, schema, identity, idempotence, ranking, verified submission, degradation |
 
 The browser audit exists because the previous suite asserted on source text and
 passed while the board rendered 28 of 52 cards off-screen.
 
 ## Runtime and deployment
 
-One process, one port, no storage. `main.py` mounts `frontend/` with
+One process, one port, no storage (unless records are enabled). `main.py` mounts `frontend/` with
 `StaticFiles(directory="frontend")`, **relative to the working directory**, so
 the image runs with `WORKDIR /app` and the `frontend/` tree next to `main.py`.
 
 State that must not be duplicated:
 
-- the module-level `game = GameState()` — exactly one uvicorn worker, exactly
-  one replica;
-- the `asyncio.Lock` that serialises mutations — per process, so it protects
-  against concurrent requests and tabs, not against a second replica.
+- nothing about a game: each request builds its own `GameState` via `_replay`,
+  so replicas are interchangeable;
+- the records database, when enabled — one SQLite file, one writer, one
+  replica. This is the only piece of shared state in the system and it is
+  opt-in.
 
-The server persists nothing. Position, clock and statistics live in
-`localStorage` and are re-posted to `/api/restore` on load, which is why a
-container restart costs the undo history and nothing else.
+Without records the server persists nothing: position, clock and statistics
+live in `localStorage`/`sessionStorage` and are re-posted to `/api/restore` on
+load, which is why a container restart costs nothing but in-flight requests.
 
 See [DEPLOYMENT.md](DEPLOYMENT.md) for tags, container stations and upgrades.

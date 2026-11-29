@@ -75,12 +75,29 @@ store.addEventListener('dealt', (e) => {
   sound.play('deal');
   chrome.setMessage('New game dealt — good luck!');
   announce(`New game, number ${e.detail.seed}`);
+  chrome.updateSeedHistory(null);
+  store.loadSeedHistory();
 });
 
 store.addEventListener('restored', () => {
   chrome.setMessage('Resumed your saved game.');
   announce('Resumed your saved game');
+  store.loadSeedHistory();
 });
+
+// Records are optional server-side: ask once, then let the menu and the status
+// bar adapt. A server without records answers `{enabled: false}` and nothing
+// below ever runs.
+store.addEventListener('records', (e) => {
+  if (!e.detail.enabled) return;
+  chrome.refreshMenus();
+  store.loadSeedHistory();
+});
+
+store.addEventListener('seed-history', (e) => chrome.updateSeedHistory(e.detail));
+
+store.addEventListener('recorded', (e) => chrome.showRecorded(e.detail));
+store.addEventListener('record-failed', (e) => chrome.showRecordError(e.detail.message));
 
 store.addEventListener('invalid', (e) => {
   const reason = e.detail?.reason || 'Invalid move';
@@ -126,7 +143,7 @@ document.getElementById('table')?.addEventListener('contextmenu', (e) => {
   store.smartMove(info.pile, info.cardIndex);
 });
 
-store.boot().catch((err) => {
+store.boot().then(() => store.loadRecords()).catch((err) => {
   chrome.setMessage(`Cannot start the game: ${err.message}`, 'error');
 });
 

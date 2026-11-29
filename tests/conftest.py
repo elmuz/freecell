@@ -6,6 +6,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 import main as main_module
+import records
 from main import GameState, app
 
 
@@ -110,6 +111,17 @@ def _no_rate_limit(monkeypatch):
     """Keep the per-IP limiter out of the way; one test turns it back on."""
     monkeypatch.setattr(main_module, "RATE_LIMIT", 0)
     monkeypatch.setattr(main_module, "_hits", {})
+    monkeypatch.setattr(main_module, "RESULT_RATE_LIMIT", 0)
+    monkeypatch.setattr(main_module, "_result_hits", {})
+
+
+@pytest.fixture(autouse=True)
+def _no_records(monkeypatch):
+    """Records are opt-in: a test that wants them sets FREECELL_DB itself."""
+    monkeypatch.setenv("FREECELL_DB", "")
+    records.reset()
+    yield
+    records.reset()
 
 
 @pytest.fixture

@@ -30,6 +30,7 @@
         <span class="chip" id="chip-game">Game #&mdash;</span>
         <span class="chip" id="chip-moves">Moves 0</span>
         <span class="chip" id="chip-time">0:00</span>
+        <span class="chip record" id="chip-seed" hidden></span>
         <span class="msg" id="status-msg" role="status" data-kind="info">Loading&hellip;</span>
         <span class="rotate-hint" aria-hidden="true">Rotate for a larger table</span>
         <span class="hints" aria-hidden="true">F2 new &middot; F3 restart &middot; Ctrl+Z undo &middot; H hint &middot; ? help</span>
@@ -42,6 +43,18 @@
     <div class="dialog-body">
         <h2 id="win-title">You win!</h2>
         <p id="win-stats"></p>
+        <div id="win-record" class="record-form" hidden>
+            <label class="field">
+                <span>Record this game as</span>
+                <input id="record-name" type="text" maxlength="24" autocomplete="nickname"
+                       spellcheck="false" placeholder="Your name">
+            </label>
+            <p id="record-status" class="muted" role="status"></p>
+            <div class="dialog-actions">
+                <button type="button" id="record-save" class="btn primary">Record result</button>
+                <button type="button" id="record-skip" class="btn">No thanks</button>
+            </div>
+        </div>
         <div class="dialog-actions">
             <button type="button" id="win-new" class="btn primary">New game</button>
             <button type="button" id="win-close" class="btn">Close</button>
@@ -69,6 +82,21 @@
     <div class="dialog-body">
         <h2 id="stats-title">Statistics</h2>
         <div id="stats-body"></div>
+        <div class="dialog-actions"><button type="button" class="btn" data-close>Close</button></div>
+    </div>
+</dialog>
+
+<dialog id="dlg-records" class="dialog wide" aria-labelledby="records-title">
+    <div class="dialog-body">
+        <h2 id="records-title">Records</h2>
+        <p class="muted">Results this server remembers. A recorded game has been replayed and
+            checked by the rules engine; the clock is what the player reported.</p>
+        <div class="tabs" id="records-tabs" role="tablist" aria-label="Records boards">
+            <button type="button" class="tab" data-board="moves" role="tab" aria-pressed="true">Fewest moves</button>
+            <button type="button" class="tab" data-board="games" role="tab" aria-pressed="false">Most games</button>
+            <button type="button" class="tab" data-board="me" role="tab" aria-pressed="false">My games</button>
+        </div>
+        <div id="records-body"></div>
         <div class="dialog-actions"><button type="button" class="btn" data-close>Close</button></div>
     </div>
 </dialog>

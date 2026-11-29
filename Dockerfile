@@ -1,15 +1,17 @@
 # syntax=docker/dockerfile:1
 #
 # FreeCell container image: the FastAPI engine plus the static table, one
-# process, no volumes, no database, no secrets.
+# process, no secrets. The optional records database (SQLite) lives in /data
+# and is off unless FREECELL_DB points at a file there.
 #
 #   docker build -t localhost/freecell:dev .
 #   docker run --rm -p 8000:8000 localhost/freecell:dev
 #
 # The engine keeps no game: every request carries the deal and the actions
-# played, and the server replays them. Workers and replicas are therefore
-# interchangeable, and two players never share a board. One worker is still the
-# right default for a LAN-sized table (each request replays its own history).
+# played, and the server replays them, so two players never share a board.
+# Without FREECELL_DB nothing is shared and replicas are interchangeable; with
+# records enabled the SQLite file is the one piece of state, so run exactly one
+# replica on a local volume (see docs/DEPLOYMENT.md).
 #
 # Base image pinned to the multi-platform index digest, not the mutable tag:
 # a rebuild of the same revision cannot silently pick up a different Python.
@@ -40,11 +42,16 @@ RUN uv sync --locked --no-dev --no-install-project \
 # main.py mounts StaticFiles(directory="frontend"), resolved against the
 # working directory, so /app must hold the frontend tree next to it.
 COPY main.py ./
+COPY records.py ./
 COPY frontend ./frontend
 
+# /data is the only writable path, and only when records are enabled. Creating
+# it here (owned by the runtime user) means a named volume inherits the right
+# owner on first mount instead of failing on a read-only rootfs.
 RUN useradd --uid 10001 --user-group --create-home \
         --shell /usr/sbin/nologin freecell \
-    && chown -R freecell:freecell /app
+    && mkdir -p /data \
+    && chown -R freecell:freecell /app /data
 USER freecell
 
 EXPOSE 8000

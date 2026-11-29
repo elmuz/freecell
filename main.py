@@ -9,6 +9,9 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+import records
+from records import RecordsDisabledError, RecordsUnavailableError
+
 # ---------------------------------------------------------------------------
 # Move descriptor: (source_type, source_idx, target_type, target_idx)
 # Used by the DFS horizon search to represent legal moves without coupling
@@ -1505,6 +1508,47 @@ class PathRequest(GameRef):
     max_nodes: int = Field(default=5000, ge=1, le=MAX_PATH_NODES)
 
 
+class ResultSubmission(StrictModel):
+    """A finished game offered to the records store.
+
+    The server recomputes ``moves`` from ``steps`` and re-plays the list, so the
+    only thing this request *claims* is its name and its elapsed time. Time is
+    stored unverified: the protocol is stateless, so the server never saw the
+    game start.
+    """
+
+    name: str = Field(min_length=1, max_length=64)
+    seed: int = Field(ge=0, le=MAX_SEED)
+    steps: List[Action] = Field(min_length=1, max_length=MAX_ACTIONS)
+    elapsed_ms: int = Field(ge=0, le=records.MAX_ELAPSED_MS)
+    hints_used: Optional[int] = Field(default=None, ge=0, le=10_000)
+    undos: Optional[int] = Field(default=None, ge=0, le=10_000)
+
+    @field_validator("name")
+    @classmethod
+    def _known_name(cls, value: str) -> str:
+        return records.normalise_name(value)
+
+
+class SeedQuery(StrictModel):
+    seed: int = Field(ge=0, le=MAX_SEED)
+    name: Optional[str] = None
+
+    @field_validator("name")
+    @classmethod
+    def _optional_name(cls, value: Optional[str]) -> Optional[str]:
+        return records.normalise_name(value) if value else None
+
+
+class PlayerQuery(StrictModel):
+    name: str = Field(min_length=1, max_length=64)
+
+    @field_validator("name")
+    @classmethod
+    def _known_name(cls, value: str) -> str:
+        return records.normalise_name(value)
+
+
 def _spec(step: dict) -> MoveSpec:
     """Turn a recorded engine step into something the next request can replay.
 
@@ -1738,6 +1782,89 @@ def solvability_path(req: PathRequest):
     return game.has_solvability_path(max_depth=req.depth, max_nodes=req.max_nodes)
 
 
+# ----------------------
+# Records (optional, off unless FREECELL_DB points at a writable file)
+#
+# A record is not a game: the engine re-plays the submitted action list and only
+# a position the rules call won is stored. The database is derived data, and no
+# endpoint above may touch it.
+# ----------------------
+
+
+def _is_won(game: GameState) -> bool:
+    """The engine's verdict, isolated so a test can stub only the verdict.
+
+    The replay that validates the action list always runs: an acceptance test
+    may claim a position is won without playing 52 cards, but it cannot smuggle
+    an illegal move past ``move_card``.
+    """
+    return game.is_win()
+
+
+def _with_records(action):
+    """Run ``action(store)``, mapping "records are off/broken" to a clear 503."""
+    try:
+        store = records.get_records()
+    except RecordsDisabledError as exc:
+        raise HTTPException(503, "Records are disabled on this instance") from exc
+    except RecordsUnavailableError as exc:
+        _debug("records unavailable:", exc)
+        raise HTTPException(503, "Records are unavailable right now") from exc
+    try:
+        return action(store)
+    except RecordsUnavailableError as exc:
+        _debug("records unavailable:", exc)
+        raise HTTPException(503, "Records are unavailable right now") from exc
+
+
+@app.get("/api/records/status")
+def records_status():
+    """Whether this instance records results. Never opens the database."""
+    return {"enabled": records.enabled()}
+
+
+@app.post("/api/results")
+def submit_result(req: ResultSubmission):
+    """Store a finished game. The replay decides whether it is one."""
+    game = _replay(req.seed, req.steps)
+    if not _is_won(game):
+        raise HTTPException(400, "This action list does not win the game")
+    steps = [action.model_dump() for action in req.steps]
+    return _with_records(
+        lambda store: store.record(
+            name=req.name,
+            seed=req.seed,
+            steps=steps,
+            elapsed_ms=req.elapsed_ms,
+            hints_used=req.hints_used,
+            undos=req.undos,
+        )
+    )
+
+
+@app.post("/api/seed-history")
+def seed_history(req: SeedQuery):
+    """What has been recorded about one deal: totals, best run, your own."""
+    return _with_records(lambda store: store.seed_history(req.seed, name=req.name))
+
+
+@app.post("/api/players/lookup")
+def player_lookup(req: PlayerQuery):
+    """One player's aggregate and most recent games."""
+    summary = _with_records(lambda store: store.player(req.name))
+    if summary is None:
+        raise HTTPException(404, "No records for that name yet")
+    return summary
+
+
+@app.get("/api/leaderboard/{board}")
+def leaderboard(board: str, limit: int = 10):
+    """One row per player: best game (moves) or games solved (games)."""
+    if board not in records.BOARDS:
+        raise HTTPException(404, f"Unknown board: {board}")
+    return _with_records(lambda store: store.leaderboard(board, limit=limit))
+
+
 # ---------------------------------------------------------------------------
 # Hardening
 #
@@ -1748,6 +1875,9 @@ def solvability_path(req: PathRequest):
 # ---------------------------------------------------------------------------
 
 RATE_LIMIT = int(os.environ.get("FREECELL_RATE_LIMIT", "240"))  # requests/minute per client
+# Submissions are rarer than moves and cost a replay, so they get their own
+# bucket: one player finishing 12 games in a minute is a bot, not a person.
+RESULT_RATE_LIMIT = int(os.environ.get("FREECELL_RESULT_RATE", "12"))
 TRUST_PROXY = bool(os.environ.get("FREECELL_TRUST_PROXY"))
 
 CSP = (
@@ -1774,6 +1904,8 @@ SECURITY_HEADERS = {
 
 _hits: dict = {}
 _hits_lock = threading.Lock()
+_result_hits: dict = {}
+_result_hits_lock = threading.Lock()
 
 
 def _client_ip(request: Request) -> str:
@@ -1789,19 +1921,31 @@ def _client_ip(request: Request) -> str:
     return request.client.host if request.client else "unknown"
 
 
-def _allow(ip: str) -> bool:
+def _sliding_window(hits: dict, lock: threading.Lock, ip: str, limit: int) -> bool:
     """Sliding one-minute window per client. Cheap, in-process, no dependency."""
     now = time.monotonic()
-    with _hits_lock:
-        window = [t for t in _hits.get(ip, ()) if now - t < 60.0]
-        if len(window) >= RATE_LIMIT:
-            _hits[ip] = window
+    with lock:
+        window = [t for t in hits.get(ip, ()) if now - t < 60.0]
+        if len(window) >= limit:
+            hits[ip] = window
             return False
         window.append(now)
-        _hits[ip] = window
-        if len(_hits) > 4096:  # keep the table bounded under address churn
-            _hits.pop(next(iter(_hits)))
+        hits[ip] = window
+        if len(hits) > 4096:  # keep the table bounded under address churn
+            hits.pop(next(iter(hits)))
     return True
+
+
+def _allow(ip: str) -> bool:
+    if not RATE_LIMIT:
+        return True
+    return _sliding_window(_hits, _hits_lock, ip, RATE_LIMIT)
+
+
+def _allow_result(ip: str) -> bool:
+    if not RESULT_RATE_LIMIT:
+        return True
+    return _sliding_window(_result_hits, _result_hits_lock, ip, RESULT_RATE_LIMIT)
 
 
 @app.middleware("http")
@@ -1810,7 +1954,8 @@ async def _guard(request: Request, call_next):
         length = request.headers.get("content-length")
         if length and length.isdigit() and int(length) > MAX_BODY_BYTES:
             return JSONResponse({"detail": "request too large"}, status_code=413)
-        if RATE_LIMIT and not _allow(_client_ip(request)):
+        limiter = _allow_result if request.url.path == "/api/results" else _allow
+        if not limiter(_client_ip(request)):
             return JSONResponse({"detail": "too many requests"}, status_code=429, headers={"Retry-After": "5"})
 
     response = await call_next(request)

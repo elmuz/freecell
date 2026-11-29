@@ -17,7 +17,7 @@ repos:
 
       - id: pytest-with-coverage
         name: Run tests with coverage
-        entry: env PYTHONPATH=. uv run pytest tests/ --cov=main --cov-report=term-missing --cov-fail-under=80
+        entry: env PYTHONPATH=. uv run pytest tests/ --cov=main --cov=records --cov-report=term-missing --cov-fail-under=80
         language: system
         pass_filenames: false
         always_run: true

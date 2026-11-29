@@ -4,9 +4,10 @@
 #   FREECELL_TAG=2.0.0 docker compose up -d     # pinned release
 #   FREECELL_TAG=edge   docker compose up -d    # track main
 #
-# The game lives in server memory and the browser keeps the session in
-# localStorage, so there is nothing to mount and nothing to back up. Exactly
-# one replica: the engine is a single in-process GameState.
+# Stateless by default: the browser keeps the session, the server keeps no game,
+# and replicas are interchangeable. Records are opt-in - set FREECELL_DB to
+# /data/freecell.db and the named volume below becomes the only state, which
+# also means exactly one replica (SQLite must not be shared over a network).
 
 services:
   freecell:
@@ -20,13 +21,21 @@ services:
       # Per-client request budget. The app has no accounts, so this is what
       # keeps a public URL from being free CPU.
       FREECELL_RATE_LIMIT: "${FREECELL_RATE_LIMIT:-240}"
+      # Opt-in result records. Leave empty for the stateless game; set to
+      # /data/freecell.db to keep finished games in the volume below.
+      FREECELL_DB: "${FREECELL_DB:-}"
+      FREECELL_RESULT_RATE: "${FREECELL_RESULT_RATE:-12}"
       # Believe X-Forwarded-For/-Proto only when a proxy you control sets them.
       FREECELL_TRUST_PROXY: "${FREECELL_TRUST_PROXY:-}"
       # Which proxy addresses uvicorn trusts for --proxy-headers (loopback by
       # default; a proxy in another container needs its network).
       FORWARDED_ALLOW_IPS: "${FORWARDED_ALLOW_IPS:-127.0.0.1}"
     restart: unless-stopped
-    # The app writes no files. Enforce it without giving anything up.
+    # Empty unless FREECELL_DB is set; a named volume, so no host permissions
+    # to get wrong. Back it up with `sqlite3 ... ".backup ..."`, not `cp`.
+    volumes:
+      - "${FREECELL_DATA:-freecell-data}:/data"
+    # Nothing outside /data is writable, and /data is untouched by default.
     read_only: true
     tmpfs:
       - /tmp:size=16m

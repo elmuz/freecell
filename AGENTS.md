@@ -24,7 +24,8 @@ scripts/smoke-container.sh  Build, run and probe the container image
 Dockerfile                  python:3.13-slim + uv, one worker, read-only rootfs
 compose.yaml                Deployment for Docker Compose / Container Station
 .github/workflows/          ci.yml (checks) and image.yml (build + GHCR publish)
-docs/                       ARCHITECTURE.md, API.md, DEPLOYMENT.md, UX-PLAN.md, index.md
+docs/                       ARCHITECTURE.md, API.md, DEPLOYMENT.md, UX-PLAN.md,
+                            ROADMAP.md, LEADERBOARD.md, index.md
 ```
 
 ## Commands
@@ -104,3 +105,5 @@ uv run pre-commit run --all-files
 - [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) — image tags, container stations, upgrades
 - [docs/UX-PLAN.md](docs/UX-PLAN.md) — frontend decisions, browser audit, open ideas
 - [docs/ROADMAP.md](docs/ROADMAP.md) — solver-backed hints, statefulness, costs and acceptance criteria
+- [docs/LEADERBOARD.md](docs/LEADERBOARD.md) — server-side records plan: SQLite, verified
+  submissions, identity, phases

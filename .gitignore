@@ -29,3 +29,9 @@ Thumbs.db
 
 # Visual check artifacts (screenshots, diffs)
 .artifacts/
+
+# Optional records database (a named volume in compose; this is for local runs)
+data/
+*.db
+*.db-wal
+*.db-shm

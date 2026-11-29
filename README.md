@@ -51,6 +51,9 @@ packages, no external assets.
 - **Nothing to install to play, nothing to back up** — the session lives in
   `sessionStorage` (per tab), stats in `localStorage`; the server keeps no game
   at all, so it restarts, scales and serves several people without noticing.
+- **Optional house records** — set `FREECELL_DB` and the server remembers
+  finished games: fewest moves, most games, and what the house knows about the
+  deal on your table. Opt-in, one SQLite file, still no accounts.
 
 ## Quick start
 
@@ -100,6 +103,7 @@ make smoke                    # build the image and hit its API
 | Hint | toolbar | `H` |
 | Focus column / free cell | — | `1`–`8` / `A`–`D` |
 | Help | menu | `?` |
+| Records (when enabled) | `Game -> Records…` | — |
 | Send to free cell / foundation | right-click | — |
 
 Deals, saves and statistics: the game number in the status bar *is* the seed —
@@ -117,12 +121,14 @@ server never sees them.
 | [docs/API.md](docs/API.md) | HTTP API and the shape of a move |
 | [docs/UX-PLAN.md](docs/UX-PLAN.md) | Frontend decisions, browser verification, open ideas |
 | [docs/ROADMAP.md](docs/ROADMAP.md) | Solver-backed hints and statefulness: measurements, costs, acceptance criteria |
+| [docs/LEADERBOARD.md](docs/LEADERBOARD.md) | Server-side records: schema, verified submissions, identity, deployment |
 | [AGENTS.md](AGENTS.md) | Conventions for contributors and coding agents |
 
 ## Project layout
 
 ```text
 main.py                    FastAPI app: Card, GameState, rules, API, static files
+records.py                 Optional SQLite store for finished games (off by default)
 frontend/                  index.html, css/, js/{core,ui}, js/tests/
 tests/                     Backend tests (pytest)
 scripts/visual_check.py    Headless-Chromium geometry + interaction audit

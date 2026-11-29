@@ -28,7 +28,7 @@ python_files = ["test_*.py", "conftest.py", "*_test.py"]
 pythonpath = ["."]
 
 [tool.coverage.run]
-source = ["main"]
+source = ["main", "records"]
 omit = ["tests/*", "frontend/*"]
 
 [tool.coverage.report]

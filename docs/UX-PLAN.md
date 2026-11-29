@@ -32,11 +32,11 @@ what the browser audit proves, and the ideas that are still open.
 ## What the browser audit proves
 
 `scripts/visual_check.py` boots the real app in headless Chromium, measures
-real geometry and drives real input. 53 checks today: layout at 1280×720,
+real geometry and drives real input. 62 checks today: layout at 1280×720,
 1440×900, 1920×1080 and 390×844, click-to-move, occupied-target highlight,
 double-click, pointer drag (including "the flight starts where you released"),
-keyboard shortcuts, hint, reload/resume, mid-flight animations, and zero
-console errors.
+keyboard shortcuts, hint, reload/resume, mid-flight animations, the optional
+records UI (off and on), and zero console errors.
 
 Why it exists: the previous frontend suite grepped source text and passed while
 the board was unusable. Anything about layout, drag or animation must be
@@ -64,7 +64,7 @@ Baseline (`a2e87ce`) → now, at 1280×720, 1440×900, 1920×1080 and 390×844:
 | `F2` / `F3` / `H` | absent | new deal / restart / hint highlighted |
 | Reload | loses the game | resumes position and clock |
 | Animations | none | FLIP, deal, auto-play cascade |
-| Frontend tests | 112 source-grep | 55 real unit tests + 53 browser checks |
+| Frontend tests | 112 source-grep | 70 real unit tests + 62 browser checks |
 
 ## Deliberate deviations
 

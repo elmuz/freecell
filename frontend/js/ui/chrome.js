@@ -6,6 +6,17 @@
  * elapsed time.
  */
 
+import {
+  BOARDS,
+  cleanName,
+  formatDuration,
+  movesLabel,
+  nameProblem,
+  placement,
+  seedDetail,
+  seedSummary,
+} from '../core/records.js';
+
 const TIME_ZERO = '0:00';
 
 function formatTime(ms) {
@@ -13,6 +24,30 @@ function formatTime(ms) {
   const minutes = Math.floor(total / 60);
   const seconds = total % 60;
   return `${minutes}:${String(seconds).padStart(2, '0')}`;
+}
+
+function el(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = String(text);
+  return node;
+}
+
+/** A plain table built from text nodes: names are user data, never markup. */
+function table(head, rows, className = 'records') {
+  const node = el('table', className);
+  const headRow = document.createElement('tr');
+  for (const cell of head) headRow.append(el('th', null, cell));
+  const thead = document.createElement('thead');
+  thead.append(headRow);
+  const tbody = document.createElement('tbody');
+  for (const row of rows) {
+    const tr = document.createElement('tr');
+    for (const cell of row) tr.append(el('td', null, cell));
+    tbody.append(tr);
+  }
+  node.append(thead, tbody);
+  return node;
 }
 
 function debounce(fn, wait) {
@@ -29,7 +64,9 @@ export class Chrome {
     this.board = board;
     this.sound = sound;
     this.menus = [];
+    this.checkRefreshers = [];
     this.messageTimer = null;
+    this.recordBoard = 'moves';
   }
 
   mount() {
@@ -39,6 +76,13 @@ export class Chrome {
     this.statusMsg = document.getElementById('status-msg');
     this.toolbar = document.getElementById('toolbar');
     this.menubar = document.getElementById('menubar');
+    this.seedChip = document.getElementById('chip-seed');
+    this.recordPanel = document.getElementById('win-record');
+    this.recordName = document.getElementById('record-name');
+    this.recordSave = document.getElementById('record-save');
+    this.recordSkip = document.getElementById('record-skip');
+    this.recordStatus = document.getElementById('record-status');
+    this.recordsTabs = [...document.querySelectorAll('#records-tabs [data-board]')];
 
     this.buildMenus();
     this.buildToolbar();
@@ -89,10 +133,14 @@ export class Chrome {
       entry.className = 'menu-item';
       entry.setAttribute('role', 'menuitem');
       entry.innerHTML = `<span class="check">${item.checked ? '\u2713' : ''}</span><span class="label">${item.label}</span>${item.hint ? `<span class="hint">${item.hint}</span>` : ''}`;
+      if (item.key) this.checkRefreshers.push({ key: item.key, check: entry.querySelector('.check') });
       entry.addEventListener('click', () => {
         if (item.keepOpen) {
           item.action();
-          this.refreshMenus();
+          // Re-read the checkmarks in place: rebuilding the menu here would
+          // close it under the pointer, which is exactly what a toggle menu
+          // must not do.
+          this.syncChecks();
           return;
         }
         close();
@@ -131,6 +179,9 @@ export class Chrome {
       { label: 'Redo', hint: 'Ctrl+Y', action: () => this.store.redo() },
       { separator: true },
       { label: 'Statistics…', action: () => this.openStats() },
+      ...(this.store.recordsEnabled
+        ? [{ label: 'Records…', action: () => this.openRecords() }]
+        : []),
     ]);
     this.menu('Options', [
       {
@@ -161,6 +212,17 @@ export class Chrome {
         action: () => this.store.toggleSetting('highContrast'),
         key: 'highContrast',
       },
+      ...(this.store.recordsEnabled
+        ? [
+            {
+              label: 'Ask before recording a result',
+              checked: s.askToRecord !== false,
+              keepOpen: true,
+              action: () => this.store.toggleSetting('askToRecord'),
+              key: 'askToRecord',
+            },
+          ]
+        : []),
     ]);
     this.menu('Help', [
       { label: 'How to play', action: () => this.openDialog('dlg-help') },
@@ -173,7 +235,14 @@ export class Chrome {
     for (const menu of this.menus) menu.close();
     this.menubar.innerHTML = '';
     this.menus = [];
+    this.checkRefreshers = [];
     this.buildMenus();
+  }
+
+  syncChecks() {
+    for (const { key, check } of this.checkRefreshers) {
+      check.textContent = this.store.settings[key] ? '\u2713' : '';
+    }
   }
 
   playTestSound() {
@@ -279,6 +348,8 @@ export class Chrome {
     this.dlgSelect = document.getElementById('dlg-select');
     this.dlgStats = document.getElementById('dlg-stats');
     this.dlgHelp = document.getElementById('dlg-help');
+    this.dlgRecords = document.getElementById('dlg-records');
+    this.recordsBody = document.getElementById('records-body');
 
     document.getElementById('win-new')?.addEventListener('click', () => {
       this.dlgWin.close();
@@ -299,7 +370,20 @@ export class Chrome {
     this.dlgSelect?.addEventListener('show', () => {
       document.getElementById('select-input').value = String(this.store.state?.gameNumber || '');
     });
-    for (const dialog of [this.dlgWin, this.dlgSelect, this.dlgStats, this.dlgHelp]) {
+    this.recordSave?.addEventListener('click', () => this.submitRecord());
+    this.recordName?.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        this.submitRecord();
+      }
+    });
+    this.recordSkip?.addEventListener('click', () => {
+      if (this.recordPanel) this.recordPanel.hidden = true;
+    });
+    for (const button of this.recordsTabs || []) {
+      button.addEventListener('click', () => this.showBoard(button.dataset.board));
+    }
+    for (const dialog of [this.dlgWin, this.dlgSelect, this.dlgStats, this.dlgHelp, this.dlgRecords]) {
       dialog?.addEventListener('click', (e) => {
         if (e.target === dialog) dialog.close();
       });
@@ -319,6 +403,143 @@ export class Chrome {
       input.value = String(this.store.state?.gameNumber || '');
       input.select();
     }
+  }
+
+  // ----------------------------------------------------------------- records
+
+  /** Status-bar chip: what the server remembers about the deal on the table. */
+  updateSeedHistory(history) {
+    if (!this.seedChip) return;
+    const summary = seedSummary(history);
+    this.seedChip.hidden = !summary;
+    this.seedChip.textContent = summary;
+    this.seedChip.title = seedDetail(history);
+  }
+
+  /** The win dialog offers to record; when records are off, say nothing. */
+  prepareRecord() {
+    if (!this.recordPanel) return;
+    if (!this.store.recordsEnabled) {
+      this.recordPanel.hidden = true;
+      return;
+    }
+    const known = this.store.player || '';
+    if (this.recordName) {
+      this.recordName.value = known;
+      this.recordName.disabled = false;
+    }
+    if (this.recordSkip) this.recordSkip.hidden = false;
+    if (this.recordStatus) this.recordStatus.textContent = '';
+    if (this.recordSave) this.recordSave.disabled = false;
+    this.recordPanel.hidden = false;
+    // Known name + "don't ask" means silent submission; a first-time player is
+    // always asked, because a name is the one thing the browser cannot guess.
+    if (known && this.store.settings.askToRecord === false) {
+      this.recordPanel.hidden = true;
+      this.submitRecord(known);
+      return;
+    }
+    if (this.recordName) this.recordName.focus();
+  }
+
+  async submitRecord(raw = this.recordName?.value) {
+    const name = cleanName(raw);
+    const problem = nameProblem(name);
+    if (problem) {
+      if (this.recordStatus) this.recordStatus.textContent = problem;
+      return;
+    }
+    if (this.recordSave) this.recordSave.disabled = true;
+    if (this.recordStatus) this.recordStatus.textContent = 'Recording…';
+    const result = await this.store.submitResult(name);
+    if (result) return; // the `recorded` event paints the outcome
+    if (this.recordStatus) this.recordStatus.textContent = 'Could not record: records are unavailable.';
+    if (this.recordSave) this.recordSave.disabled = false;
+  }
+
+  showRecorded(result) {
+    if (this.recordStatus) this.recordStatus.textContent = placement(result);
+    if (this.recordSave) this.recordSave.disabled = true;
+    if (this.recordName) this.recordName.disabled = true;
+    if (this.recordSkip) this.recordSkip.hidden = true;
+    if (this.seedChip && result.seedBest) {
+      this.seedChip.hidden = false;
+      this.seedChip.textContent = `best ${movesLabel(result.seedBest.moves)} (${result.seedBest.player})`;
+      this.seedChip.title = `Deal #${result.result.seed}: best ${movesLabel(result.seedBest.moves)} by ${result.seedBest.player}`;
+    }
+    this.flash(`Recorded ${movesLabel(result.result.moves)}.`, 'info');
+  }
+
+  showRecordError(message) {
+    if (this.recordStatus) this.recordStatus.textContent = message;
+    if (this.recordSave) this.recordSave.disabled = false;
+  }
+
+  async openRecords() {
+    if (!this.store.recordsEnabled) return;
+    if (this.recordName) this.recordName.disabled = false;
+    if (this.recordSkip) this.recordSkip.hidden = false;
+    this.openDialog('dlg-records');
+    await this.showBoard(this.recordBoard || 'moves');
+  }
+
+  async showBoard(board = 'moves') {
+    this.recordBoard = board;
+    for (const button of this.recordsTabs || []) {
+      button.setAttribute('aria-pressed', String(button.dataset.board === board));
+    }
+    if (!this.recordsBody) return;
+    this.recordsBody.replaceChildren(el('p', 'muted', 'Loading…'));
+    if (board === 'me') {
+      const summary = await this.store.loadPlayerRecord();
+      this.recordsBody.replaceChildren(...this.renderPlayer(summary));
+      return;
+    }
+    const data = await this.store.loadLeaderboard(board);
+    if (!data) {
+      this.recordsBody.replaceChildren(el('p', 'muted', 'Records are unavailable right now.'));
+      return;
+    }
+    this.recordsBody.replaceChildren(...this.renderBoard(data));
+  }
+
+  renderBoard(data) {
+    if (!data.rows?.length) {
+      return [el('p', 'muted', 'No games recorded yet. Win one and sign it.')];
+    }
+    const rows = data.rows.map((row) =>
+      data.board === 'games'
+        ? [`#${row.rank}`, row.player, `${row.games}`, movesLabel(row.bestMoves)]
+        : [`#${row.rank}`, row.player, movesLabel(row.moves), `Deal #${row.seed}`, formatDuration(row.timeMs)],
+    );
+    const head =
+      data.board === 'games'
+        ? ['Rank', 'Player', 'Games', 'Best']
+        : ['Rank', 'Player', 'Moves', 'Deal', 'Time'];
+    return [table(head, rows, 'records')];
+  }
+
+  renderPlayer(summary) {
+    if (!summary) {
+      const known = this.store.player;
+      return [
+        el(
+          'p',
+          'muted',
+          known ? `No recorded games under “${known}” yet.` : 'Type your name when you win a game to start your record.',
+        ),
+      ];
+    }
+    const rows = summary.recent.map((game) => [
+      `Deal #${game.seed}`,
+      movesLabel(game.moves),
+      formatDuration(game.timeMs),
+      new Date(game.createdAt * 1000).toLocaleDateString(),
+    ]);
+    return [
+      el('p', 'records-summary', `${summary.player.name}: ${summary.games} games, best ${movesLabel(summary.bestMoves)}`),
+      table(['Deal', 'Moves', 'Time', 'When'], rows, 'records'),
+    ];
   }
 
   openStats() {
@@ -381,6 +602,7 @@ export class Chrome {
         <span class="muted">Won ${stats.won} of ${stats.played} games.</span>`;
     }
     this.openDialog('dlg-win');
+    this.prepareRecord();
     this.setMessage('You win!', 'win');
   }
 }

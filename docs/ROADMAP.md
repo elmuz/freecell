@@ -4,6 +4,10 @@ Two research lines, in the order this document recommends. Everything below is
 measured or grounded on the current code; each step has acceptance criteria and
 a cost estimate so the trade-off is explicit rather than a vibe.
 
+A third line, server-side records (finished games, leaderboards, per-deal
+history), has its own plan in [LEADERBOARD.md](LEADERBOARD.md); it is orthogonal
+to the two below and does not change the invariant.
+
 The guiding rule stays the project invariant: **the Python engine is the only
 authority**. Anything that decides whether a position is winnable has to live
 there, be testable with pytest, and never be mirrored into `frontend/js/core/`.

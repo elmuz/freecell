@@ -58,4 +58,12 @@ export const api = {
   canPartialResolve: (ref) => request('/api/can-partial-resolve', { method: 'POST', body: ref }),
   canAutoResolve: (ref) => request('/api/can-auto-resolve', { method: 'POST', body: ref }),
   health: () => request('/api/health'),
+
+  // Records are optional server-side; a 503 here means "off", not "broken".
+  recordsStatus: () => request('/api/records/status'),
+  submitResult: (body) => request('/api/results', { method: 'POST', body }),
+  seedHistory: (body) => request('/api/seed-history', { method: 'POST', body }),
+  playerLookup: (name) => request('/api/players/lookup', { method: 'POST', body: { name } }),
+  leaderboard: (board, limit = 10) =>
+    request(`/api/leaderboard/${encodeURIComponent(board)}?limit=${encodeURIComponent(limit)}`),
 };

@@ -15,12 +15,14 @@
 const SETTINGS_KEY = 'freecell.settings.v1';
 const STATS_KEY = 'freecell.stats.v1';
 const SESSION_KEY = 'freecell.session.v2';
+const PLAYER_KEY = 'freecell.player.v1';
 
 export const DEFAULT_SETTINGS = {
   animations: true,
   sounds: true,
   autoPlay: true,
   highContrast: false,
+  askToRecord: true,
 };
 
 export const DEFAULT_STATS = {
@@ -70,6 +72,24 @@ export function recordStart(stats) {
   const next = { ...stats, played: stats.played + 1 };
   saveStats(next);
   return next;
+}
+
+/** The display name this browser records games under; empty until typed once. */
+export function loadPlayer() {
+  try {
+    const raw = globalThis.localStorage?.getItem(PLAYER_KEY);
+    return typeof raw === 'string' ? raw : '';
+  } catch {
+    return '';
+  }
+}
+
+export function savePlayer(name) {
+  try {
+    globalThis.localStorage?.setItem(PLAYER_KEY, String(name));
+  } catch {
+    /* private mode: the name is asked again next time */
+  }
 }
 
 export function loadSave() {

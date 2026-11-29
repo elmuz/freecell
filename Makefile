@@ -9,7 +9,7 @@ test: test-backend test-frontend
 
 # Run backend tests with coverage
 test-backend:
-	uv run pytest tests/ -v --cov=main --cov-report=term-missing
+	uv run pytest tests/ -v --cov=main --cov=records --cov-report=term-missing
 
 # Run frontend tests
 test-frontend:

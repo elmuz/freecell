@@ -6,6 +6,35 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Optional server-side records** (`FREECELL_DB`, off by default). A finished
+  game can be signed with a name: the server re-plays the action list and stores
+  it only if the rules call it won, so moves are verified while the clock is
+  labelled as the player's report. The browser shows what the house remembers
+  about the deal on the table, a win-dialog offer, and two boards (fewest moves,
+  most games) plus your own history. One SQLite file, stdlib only, no accounts.
+- `records.py`, four `/api/*` records endpoints, a dedicated submission rate
+  bucket, and a `Game -> Records...` dialog.
+- `tests/test_records.py`, `tests/test_records_api.py`,
+  `frontend/js/tests/records.test.js`, eight new browser checks, and a
+  container smoke test that writes through the volume and reads it back after a
+  restart.
+
+### Changed
+
+- `compose.yaml` declares a `freecell-data` volume and passes `FREECELL_DB`
+  through; it stays empty unless records are enabled. With records on, the
+  deployment is one replica again — documented in `DEPLOYMENT.md`, which also
+  gained backup/restore steps.
+- The image creates `/data` owned by the runtime user so a named volume
+  inherits the right owner on a read-only rootfs.
+
+### Fixed
+
+- Toggling an Options menu item closed the menu: `keepOpen` rebuilt the whole
+  menu instead of updating its checkmarks in place.
+
 ## [2.0.1] - 2026-11-29
 
 Fixes the upgrade path for a tab that was already open: after 2.0.0 deployed,

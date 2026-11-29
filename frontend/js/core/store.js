@@ -19,11 +19,13 @@ import {
 } from './rules.js';
 import {
   clearSession,
+  loadPlayer,
   loadSave,
   loadSettings,
   loadStats,
   recordStart,
   recordWin,
+  savePlayer,
   saveSession,
   saveSettings,
   saveStats,
@@ -51,6 +53,15 @@ export class Store extends EventTarget {
     this.seed = null;
     this.actions = [];
     this.redoStack = [];
+
+    // Optional server-side memory. `recordsEnabled` is the server's answer,
+    // cached once per page; everything below degrades to a no-op when false.
+    this.recordsEnabled = false;
+    this.seedHistory = null;
+    this.recorded = null;
+    this.player = loadPlayer();
+    this.hintCount = 0;
+    this.undoCount = 0;
   }
 
   /** `{seed, steps}` — the whole position, in the shape the API expects. */
@@ -88,6 +99,10 @@ export class Store extends EventTarget {
     this.startedAt = this.now();
     this.stoppedAt = 0;
     this.hasWon = false;
+    this.recorded = null;
+    this.seedHistory = null;
+    this.hintCount = 0;
+    this.undoCount = 0;
     this.stats = recordStart(this.stats);
     this._setState(state, 'deal');
     this.emit('dealt', { seed: state.gameNumber });
@@ -146,6 +161,7 @@ export class Store extends EventTarget {
     try {
       const next = await this.api.undo(this.ref());
       this.actions = next.steps || [];
+      this.undoCount += 1;
       if (next.undone) this.redoStack.push(next.undone);
       this._setState(next);
       this.emit('undone');
@@ -182,6 +198,7 @@ export class Store extends EventTarget {
     try {
       const { move, message } = await this.api.hint(this.ref());
       this.hintMove = move || null;
+      if (move) this.hintCount += 1;
       this.message = message || '';
       this.emit('hint', { move: this.hintMove, message: this.message });
       clearTimeout(this._hintTimer);
@@ -281,6 +298,95 @@ export class Store extends EventTarget {
       return;
     }
     this.move(pile, dst, numCards, cardIndex);
+  }
+
+  // ----------------------------------------------------------------- records
+
+  /** Ask the server once per page whether it keeps records at all. */
+  async loadRecords() {
+    try {
+      const status = await this.api.recordsStatus();
+      this.recordsEnabled = Boolean(status?.enabled);
+    } catch {
+      this.recordsEnabled = false;
+    }
+    this.emit('records', { enabled: this.recordsEnabled });
+    return this.recordsEnabled;
+  }
+
+  /** What the server remembers about the deal on the table (best effort). */
+  async loadSeedHistory() {
+    if (!this.recordsEnabled || !this.seed) {
+      this.seedHistory = null;
+      return null;
+    }
+    const seed = this.seed;
+    try {
+      const history = await this.api.seedHistory({ seed, name: this.player || null });
+      // A slow answer for the previous deal must not label the new table.
+      if (this.seed !== seed) return null;
+      this.seedHistory = history;
+      this.emit('seed-history', history);
+      return history;
+    } catch {
+      // Records are a garnish: a failure must not touch the game or the status
+      // bar, so there is nothing to do but forget the previous answer.
+      this.seedHistory = null;
+      return null;
+    }
+  }
+
+  /** Offer the finished game to the server; the server decides if it counts. */
+  async submitResult(name) {
+    if (!this.recordsEnabled || !this.hasWon || this.busy) return null;
+    this.busy = true;
+    this.emit('busy', { busy: true });
+    try {
+      const result = await this.api.submitResult({
+        name,
+        seed: this.seed,
+        steps: this.actions,
+        elapsed_ms: this.elapsedMs(),
+        hints_used: this.hintCount,
+        undos: this.undoCount,
+      });
+      this.recorded = result;
+      this.player = result?.player?.name || name;
+      savePlayer(this.player);
+      this.emit('player', { name: this.player });
+      this.emit('recorded', result);
+      return result;
+    } catch (err) {
+      this.emit('record-failed', { message: err.message });
+      return null;
+    } finally {
+      this.busy = false;
+      this.emit('busy', { busy: false });
+    }
+  }
+
+  async loadLeaderboard(board = 'moves') {
+    if (!this.recordsEnabled) return null;
+    try {
+      return await this.api.leaderboard(board);
+    } catch {
+      return null;
+    }
+  }
+
+  async loadPlayerRecord(name = this.player) {
+    if (!this.recordsEnabled || !name) return null;
+    try {
+      return await this.api.playerLookup(name);
+    } catch {
+      return null; // 404 for a name with no games is not an error worth showing
+    }
+  }
+
+  setPlayer(name) {
+    this.player = name;
+    savePlayer(name);
+    this.emit('player', { name });
   }
 
   // ---------------------------------------------------------------- settings
