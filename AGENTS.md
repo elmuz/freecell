@@ -19,6 +19,7 @@ frontend/js/ui/             DOM layer: board (render/FLIP/drag), chrome (menus,
 frontend/js/app.js          Bootstrap: wires store events to rendering
 frontend/js/tests/          Frontend unit tests (node:test)
 scripts/visual_check.py     Headless Chromium geometry + interaction audit
+scripts/bench_hints.py      Hint-quality benchmark over seeded deals
 scripts/smoke-container.sh  Build, run and probe the container image
 Dockerfile                  python:3.13-slim + uv, one worker, read-only rootfs
 compose.yaml                Deployment for Docker Compose / Container Station
@@ -93,3 +94,4 @@ uv run pre-commit run --all-files
 - [docs/API.md](docs/API.md) — endpoints and the move payload
 - [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) — image tags, container stations, upgrades
 - [docs/UX-PLAN.md](docs/UX-PLAN.md) — frontend decisions, browser audit, open ideas
+- [docs/ROADMAP.md](docs/ROADMAP.md) — solver-backed hints, statefulness, costs and acceptance criteria

@@ -113,6 +113,7 @@ server never sees them.
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Engine and table layers, state flow, FLIP, drag, geometry |
 | [docs/API.md](docs/API.md) | HTTP API and the shape of a move |
 | [docs/UX-PLAN.md](docs/UX-PLAN.md) | Frontend decisions, browser verification, open ideas |
+| [docs/ROADMAP.md](docs/ROADMAP.md) | Solver-backed hints and statefulness: measurements, costs, acceptance criteria |
 | [AGENTS.md](AGENTS.md) | Conventions for contributors and coding agents |
 
 ## Project layout
@@ -122,6 +123,7 @@ main.py                    FastAPI app: Card, GameState, rules, API, static file
 frontend/                  index.html, css/, js/{core,ui}, js/tests/
 tests/                     Backend tests (pytest)
 scripts/visual_check.py    Headless-Chromium geometry + interaction audit
+scripts/bench_hints.py     Hint-quality benchmark (win rate over seeded deals)
 scripts/smoke-container.sh Build, run and probe the container image
 Dockerfile                 python:3.13-slim + uv, one worker, read-only
 compose.yaml               Deployment for Docker Compose / Container Station
