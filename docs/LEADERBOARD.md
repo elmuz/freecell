@@ -358,3 +358,18 @@ Original list:
   seed chip, both boards, win-dialog offer, recorded placement.
 - `scripts/smoke-container.sh` — writes through the volume and reads the row
   back after a container restart.
+
+Where the evidence lives:
+
+- CI on `ba119b7`: Checks (3.13 and 3.14) plus the new `browser` job, green
+  (runs 46270065296 on the branch, 46271032184 on `main`); the audit artifact is
+  `browser-audit` (62 checks, 0 failed).
+- Image run 46271032153 built and published `ghcr.io/elmuz/freecell:sha-ba119b7`
+  and `:edge` (digest `sha256:6ce9ece1ad3d...`). Pulling that image and running
+  it confirmed the contract end to end: `{"enabled":false}` and `503` by
+  default, `{"enabled":true}` with `FREECELL_DB` + a volume, and `400` for an
+  unwon submission.
+
+Known loose end at that commit: `pyproject.toml` and `APP_VERSION` still say
+`2.0.1`, so `X-App-Version` on the `edge` image reports the old version. The
+release step - bump to `2.1.0` and tag `v2.1.0` - publishes the versioned tags.
