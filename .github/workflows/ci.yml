@@ -39,7 +39,7 @@ jobs:
           enable-cache: true
 
       - name: Set up Node
-        uses: actions/setup-node@v5
+        uses: actions/setup-node@v7
         with:
           node-version: "22"
 
@@ -108,9 +108,12 @@ jobs:
 
       - name: Upload screenshots
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: browser-audit
           path: .artifacts/
+          # `.artifacts/` starts with a dot: hidden files are opted out by
+          # default, which would silently upload nothing.
+          include-hidden-files: true
           if-no-files-found: warn
           retention-days: 14
