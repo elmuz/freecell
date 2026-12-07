@@ -108,23 +108,29 @@ export class Board {
 
   applyLayout(state) {
     const columnLengths = state.tableau.map((c) => c.length);
+    // #table is the canvas, and it can grow taller than the visible board when
+    // a fan runs out of compressible space. Measure the scroll viewport, not
+    // the canvas, or the layout would feed its own previous height back in.
+    const viewport = this.host.parentElement || this.host;
     const layout = computeLayout({
-      vw: this.host.clientWidth,
-      vh: this.host.clientHeight,
+      vw: viewport.clientWidth,
+      vh: viewport.clientHeight,
       columnLengths,
     });
     this.layout = layout;
     this.host.style.setProperty('--card-w', `${layout.cardW}px`);
     this.host.style.setProperty('--card-h', `${layout.cardH}px`);
     this.host.style.setProperty('--strip', `${layout.strip}px`);
+    this.host.style.height = `${layout.boardH}px`;
 
     for (const type of TYPES) {
       this.pileEls[type].forEach((el, i) => {
         const pos = layout.piles[type][i];
         const count = type === 'tableau' ? columnLengths[i] : 1;
-        const height = type === 'tableau'
-          ? layout.cardH + Math.max(0, count - 1) * layout.strip
-          : layout.cardH;
+        const bottom = type === 'tableau' && layout.offsets[i]?.length
+          ? layout.offsets[i][count - 1]
+          : 0;
+        const height = type === 'tableau' ? layout.cardH + bottom : layout.cardH;
         Object.assign(el.style, {
           left: `${pos.x}px`,
           top: `${pos.y}px`,
@@ -168,7 +174,10 @@ export class Board {
           if (wanted !== el) pileEl.insertBefore(el, wanted || null);
           // Only tableau columns fan out; a foundation and a free cell show a
           // single card face, with the rest of the pile tucked underneath.
-          el.style.top = type === 'tableau' ? `${cardIndex * this.layout.strip}px` : '0px';
+          const offset = type === 'tableau'
+            ? (this.layout.offsets[index]?.[cardIndex] ?? cardIndex * this.layout.strip)
+            : 0;
+          el.style.top = `${offset}px`;
           el.style.zIndex = String(cardIndex + 1);
           el.classList.remove('lifting');
         });
@@ -389,17 +398,27 @@ export class Board {
     for (const card of cards) this.cardEls.get(card.id)?.classList.add('lifting');
 
     this.dragLayer.innerHTML = '';
-    const strip = Math.max(6, Math.round(this.layout.cardH * 0.14));
+    const fallback = Math.max(6, Math.round(this.layout.cardH * 0.14));
+    const offsets = drag.pile.type === 'tableau' ? (this.layout.offsets[drag.pile.index] || []) : [];
+    const base = drag.pile.type === 'tableau'
+      ? (offsets[drag.cardIndex] ?? drag.cardIndex * fallback)
+      : 0;
+    let lastTop = 0;
     cards.forEach((card, i) => {
+      const cardIndex = drag.pile.type === 'tableau' ? drag.cardIndex + i : i;
+      const top = drag.pile.type === 'tableau'
+        ? (offsets[cardIndex] ?? cardIndex * fallback) - base
+        : i * fallback;
+      lastTop = top;
       const clone = this.cardEls.get(card.id).cloneNode(true);
       clone.classList.remove('lifting', 'selected', 'focused', 'hinted');
-      clone.style.top = `${i * strip}px`;
+      clone.style.top = `${top}px`;
       clone.style.zIndex = String(i + 1);
       clone.style.left = '0px';
       this.dragLayer.append(clone);
     });
     this.dragLayer.style.width = `${this.layout.cardW}px`;
-    this.dragLayer.style.height = `${this.layout.cardH + (cards.length - 1) * strip}px`;
+    this.dragLayer.style.height = `${this.layout.cardH + lastTop}px`;
     this.dragLayer.classList.add('visible');
     this.host.classList.add('dragging');
     this.positionLayer(e);

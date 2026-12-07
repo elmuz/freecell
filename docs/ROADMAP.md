@@ -12,6 +12,17 @@ The guiding rule stays the project invariant: **the Python engine is the only
 authority**. Anything that decides whether a position is winnable has to live
 there, be testable with pytest, and never be mirrored into `frontend/js/core/`.
 
+A standalone prototype now lives in `solver/` (compact rules, best-first/DFS/
+restarts, exact-state cache, engine-parity tests). It is **not wired into the
+API**. Its measurements, two-goal verdict and integration plan are in
+[SOLVER-PREFLIGHT.md](SOLVER-PREFLIGHT.md); the app-side route below (A3/A4) is
+still how it gets shipped.
+
+The option survey, the measured solver probe and the "loss is monotone"
+argument behind the undo boundary are in
+[SOLVER-RESEARCH.md](SOLVER-RESEARCH.md). This roadmap remains the plan; that
+note is the reasoning and the rejected alternatives.
+
 ## 1. What we measured today
 
 Status: **A1 and B1 shipped in 2.0.0.** What follows is the reasoning that led
@@ -96,9 +107,12 @@ previous move.
   generator.
 - **Off the request path**: a worker thread with a hard budget, so a slow search
   cannot block `/api/move`.
-- **Fixtures**: deal **11982** is the famous unsolvable Microsoft deal. A solver
-  must answer `unsolvable` for it (with a large cap) and `solvable` for 1, 2, 3,
-  617, 1941.
+- **Fixtures**: do **not** use deal **11982** as an unsolvable fixture.
+  `deal(seed)` is Python's `random.Random` shuffle, not Microsoft's FreeCell
+  RNG, so seed 11982 is a different layout here (see
+  [SOLVER-RESEARCH.md](SOLVER-RESEARCH.md#corrections-to-existing-docs)). Use a
+  synthetic position with a known proof, and solver-generated lines verified by
+  replay through `move_card`.
 
 Acceptance: ≥ 95 % of 200 seeds solved within 2 s each; `bench_hints.py` with a
 solver policy wins 100 % of *solved* deals; a regression test for 11982; p95
@@ -110,8 +124,12 @@ answer plus the 11982 fixture is the mitigation, not a promise of completeness.
 ### A5. Precomputed solutions (optional, 1–2 days)
 
 Deals are seeds, so solutions are deterministic. Generate them offline and ship
-a compressed table for the classic 32,000 game numbers: instant perfect hints
-and "show the solution" with no runtime search.
+a compressed table of winning lines: instant perfect hints and "show the
+solution" with no runtime search. Two constraints from
+[SOLVER-RESEARCH.md](SOLVER-RESEARCH.md#the-state-space-and-what-precomputation-can-and-cannot-do):
+one line per deal only helps while the player follows it (otherwise solve the
+deviation and cache it), and the classic 32,000 Microsoft deals need
+Microsoft's deal algorithm — seed `N` in this app is not Microsoft game `N`.
 
 - Reject: putting a ~30 MB table inside the image by default. Make it an
   optional sidecar/download with a documented policy when a seed is missing.

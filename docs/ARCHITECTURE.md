@@ -34,9 +34,10 @@ accepts an optional `{"seed": N}`; no body means a random game number in
 
 `move_card()` records every mutation in `last_moves`
 (`source_type/source_idx/target_type/target_idx/card_ids`). The move endpoint
-runs the user's move, then the safe foundation cascade (`partial_resolve`) and,
-when no decisions remain, the finish (`dummy_resolve`), and returns the whole
-list as `moves` with `auto: true` on the follow-ups.
+runs the user's move, then the automatic Ace/Two cascade (`partial_resolve`)
+and, when no decisions remain, the finish (`dummy_resolve`), and returns the
+whole list as `moves` with `auto: true` on the follow-ups. The cascade is narrow
+on purpose: every card above a Two is the player's call.
 
 Each mutation pushes one snapshot. The endpoint records `len(_history)` first and
 then calls `collapse_history(mark)`, which keeps only the snapshot from *before

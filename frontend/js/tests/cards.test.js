@@ -29,8 +29,16 @@ test('pip centres stay inside the safe area of the card', () => {
   for (const [rank, coords] of Object.entries(PIP_LAYOUT)) {
     for (const [x, y] of coords) {
       assert.ok(x >= 20 && x <= 80, `rank ${rank} x=${x}`);
-      assert.ok(y >= 40 && y <= 112, `rank ${rank} y=${y} must clear the corner marker`);
+      assert.ok(y >= 34 && y <= 112, `rank ${rank} y=${y} must clear the corner marker`);
     }
+  }
+});
+
+test('pip layouts use the card height instead of a central square', () => {
+  for (const [rank, coords] of Object.entries(PIP_LAYOUT)) {
+    const ys = coords.map(([, y]) => y);
+    assert.ok(Math.min(...ys) <= 40, `rank ${rank}: top pip at ${Math.min(...ys)}`);
+    assert.ok(Math.max(...ys) >= 104, `rank ${rank}: bottom pip at ${Math.max(...ys)}`);
   }
 });
 
@@ -66,7 +74,9 @@ test('number cards draw exactly the rank count of pips', () => {
 
 test('face cards and aces use their large centre layout', () => {
   for (const rank of ['J', 'Q', 'K']) {
-    assert.ok(cardFace(card('spades', rank)).includes('font-size="40"'));
+    const svg = cardFace(card('spades', rank));
+    assert.ok(svg.includes('font-size="40"'));
+    assert.ok(!svg.includes('stroke-opacity="0.18"'), 'the old court outline box is gone');
   }
   assert.ok(cardFace(card('hearts', 'A')).includes('font-size="52"'));
 });

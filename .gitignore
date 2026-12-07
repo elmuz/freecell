@@ -35,3 +35,7 @@ data/
 *.db
 *.db-wal
 *.db-shm
+
+# JS solver probe generated data
+scripts/js_solver_probe/deals.json
+scripts/js_solver_probe/line_*.json

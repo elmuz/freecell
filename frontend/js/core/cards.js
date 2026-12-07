@@ -53,17 +53,24 @@ const RED = '#c8102e';
 const BLACK = '#1b1b1b';
 const INK = (card) => (card.color === 'red' ? RED : BLACK);
 
-/** Pip centres on the 100x140 face: (x, y). All text uses the glyph centre. */
+/**
+ * Pip centres on the 100x140 face: (x, y). All text uses the glyph centre.
+ *
+ * The pip band runs from y=38 to y=106, close to the corner markers but never
+ * under them: the corners only occupy the left and right edges (x<22, x>78),
+ * while the pips sit at x=28..72. This uses the card's height instead of
+ * leaving a small square of symbols in the middle.
+ */
 export const PIP_LAYOUT = {
-  2: [[50, 45], [50, 105]],
-  3: [[50, 45], [50, 75], [50, 105]],
-  4: [[30, 45], [70, 45], [30, 105], [70, 105]],
-  5: [[30, 45], [70, 45], [50, 75], [30, 105], [70, 105]],
-  6: [[30, 45], [70, 45], [30, 75], [70, 75], [30, 105], [70, 105]],
-  7: [[30, 45], [70, 45], [50, 60], [30, 75], [70, 75], [30, 105], [70, 105]],
-  8: [[30, 45], [70, 45], [50, 60], [30, 75], [70, 75], [50, 90], [30, 105], [70, 105]],
-  9: [[28, 42], [72, 42], [28, 64], [72, 64], [50, 75], [28, 86], [72, 86], [28, 108], [72, 108]],
-  10: [[28, 42], [72, 42], [50, 53], [28, 64], [72, 64], [28, 86], [72, 86], [50, 97], [28, 108], [72, 108]],
+  2: [[50, 38], [50, 106]],
+  3: [[50, 38], [50, 72], [50, 106]],
+  4: [[30, 38], [70, 38], [30, 106], [70, 106]],
+  5: [[30, 38], [70, 38], [50, 72], [30, 106], [70, 106]],
+  6: [[30, 38], [70, 38], [30, 72], [70, 72], [30, 106], [70, 106]],
+  7: [[30, 38], [70, 38], [50, 55], [30, 72], [70, 72], [30, 106], [70, 106]],
+  8: [[30, 38], [70, 38], [50, 55], [30, 72], [70, 72], [50, 89], [30, 106], [70, 106]],
+  9: [[28, 38], [72, 38], [28, 62], [72, 62], [50, 73], [28, 84], [72, 84], [28, 106], [72, 106]],
+  10: [[28, 38], [72, 38], [50, 50], [28, 62], [72, 62], [28, 84], [72, 84], [50, 96], [28, 106], [72, 106]],
 };
 
 const FONT = "Georgia, 'Times New Roman', serif";
@@ -97,8 +104,6 @@ const court = (card) => {
   const ink = INK(card);
   return `
     <g font-family="${FONT}" text-anchor="middle" dominant-baseline="central">
-      <rect x="20" y="34" width="60" height="72" rx="4" fill="none"
-        stroke="${ink}" stroke-opacity="0.18" stroke-width="1"/>
       <text x="50" y="66" font-size="40" font-weight="700" fill="${ink}">${card.rank}</text>
       <text x="50" y="95" font-size="18" fill="${ink}">${glyph}</text>
     </g>`;

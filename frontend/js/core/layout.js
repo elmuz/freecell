@@ -3,7 +3,13 @@
  *
  * The old board hardcoded a 180x252 card and a 70px stack offset, so it could
  * not fit any real screen. Here every dimension derives from the viewport and
- * the tallest column, and the result is applied through CSS variables.
+ * the result is applied through CSS variables.
+ *
+ * Card size is a property of the viewport, not of the position on the table.
+ * A freshly dealt column (seven cards) is the height budget: when a column
+ * grows past it, the fan compresses from the buried end first. Past the
+ * minimum readable pitch the board simply grows taller and the table scrolls,
+ * so cards never shrink while the player is moving them.
  *
  * Pure function: safe to unit-test without a DOM.
  */
@@ -12,6 +18,10 @@ import { CORNER_INDEX_H } from './cards.js';
 
 export const MIN_CARD_W = 36;
 export const MAX_CARD_W = 170;
+
+// The layout reserves the fan of a fresh deal. More cards compress the gaps
+// above the visible bottom card; the card size itself stays fixed.
+export const BASELINE_COLUMN = 7;
 
 const GAP_RATIO = 0.16;
 const MIN_GAP = 6;
@@ -28,6 +38,39 @@ const TOP_GROUP_GAP_RATIO = 0.6;
 const MIN_TOP_GAP = 4;
 
 /**
+ * Fan offsets for one column: the y of every card relative to the top card.
+ *
+ * Gaps start at the full pitch. When the column is too tall for the board,
+ * the *earliest* gaps shrink first, so the cards the player just placed at the
+ * bottom keep their full spacing. Once every gap is at the minimum the offsets
+ * keep growing, which makes the board taller than its viewport and scrollable.
+ *
+ * @param {number} length cards in the column
+ * @param {number} strip full fan pitch
+ * @param {number} stripMin smallest pitch that still shows the corner index
+ * @param {number} span vertical space available for the fan
+ * @returns {number[]}
+ */
+export function fanOffsets(length, strip, stripMin, span) {
+  if (length <= 1) return [0];
+  const gaps = new Array(length - 1).fill(strip);
+  let excess = strip * (length - 1) - Math.max(0, span);
+  const perGap = Math.max(0, strip - stripMin);
+  for (let i = 0; i < gaps.length && excess > 0 && perGap > 0; i += 1) {
+    const take = Math.min(perGap, excess);
+    gaps[i] -= take;
+    excess -= take;
+  }
+  const offsets = [0];
+  let y = 0;
+  for (const gap of gaps) {
+    y += gap;
+    offsets.push(y);
+  }
+  return offsets;
+}
+
+/**
  * @param {object} opts
  * @param {number} opts.vw viewport width
  * @param {number} opts.vh viewport height available to the board
@@ -39,54 +82,47 @@ export function computeLayout({ vw, vh, columnLengths, maxCardW = MAX_CARD_W }) 
   const pad = Math.max(8, Math.min(28, Math.round(vw * 0.012)));
   const availW = Math.max(300, vw - pad * 2);
   const availH = Math.max(260, vh - pad * 2);
-  const maxN = Math.max(1, ...columnLengths);
 
   const gapFor = (cardW) => Math.min(MAX_GAP, Math.max(MIN_GAP, Math.round(cardW * GAP_RATIO)));
   const fitsWidth = (cardW) => 8 * cardW + 7 * gapFor(cardW) <= availW;
 
-  let cardW = Math.floor(vw / 9.2);
-  cardW = Math.min(maxCardW, cardW);
-  while (cardW > MIN_CARD_W && !fitsWidth(cardW)) cardW -= 2;
-
-  let best = null;
-  for (; cardW >= MIN_CARD_W; cardW -= 2) {
-    if (!fitsWidth(cardW)) continue;
+  const geometry = (cardW) => {
     const cardH = Math.round(cardW * 1.4);
     const gapY = Math.max(8, Math.round(cardH * ROW_GAP_RATIO));
     const tableauY = cardH + gapY;
-    const tableH = availH - tableauY;
-    // The fan must expose the whole corner index, or covered cards show a
-    // clipped rank and no suit at all. Shrink the card until it does.
+    const tableH = Math.max(cardH, availH - tableauY);
     const stripMin = Math.max(9, Math.round(cardH * CORNER_INDEX_H));
-    if (tableH < cardH) continue;
-    const strip = Math.min(
-      Math.round(cardH * MAX_STRIP_RATIO),
-      Math.floor((tableH - cardH) / Math.max(1, maxN - 1)),
-    );
-    if (strip < stripMin) continue;
-    best = { cardW, cardH, tableauY, strip, gapY, gap: gapFor(cardW) };
+    const strip = Math.max(stripMin, Math.round(cardH * MAX_STRIP_RATIO));
+    return { cardW, cardH, gapY, tableauY, tableH, stripMin, strip };
+  };
+
+  let cardW = Math.min(maxCardW, Math.floor(vw / 9.2));
+  while (cardW > MIN_CARD_W && !fitsWidth(cardW)) cardW -= 1;
+
+  let best = null;
+  for (; cardW >= MIN_CARD_W; cardW -= 1) {
+    if (!fitsWidth(cardW)) continue;
+    const candidate = geometry(cardW);
+    if (candidate.tableH < candidate.cardH) continue;
+    // A fresh column must fit at full spacing. If it does not, the card is
+    // too large for this viewport; a longer column later changes only the fan.
+    if (candidate.cardH + (BASELINE_COLUMN - 1) * candidate.strip > candidate.tableH) continue;
+    best = candidate;
     break;
   }
 
   if (!best) {
-    // Extremely short viewport: fit anyway, compress the stack as far as
-    // physically possible rather than letting cards run off-screen.
-    const cardW2 = MIN_CARD_W;
-    const cardH2 = Math.round(cardW2 * 1.4);
-    const gapY2 = Math.max(6, Math.round(cardH2 * ROW_GAP_RATIO));
-    const tableauY2 = cardH2 + gapY2;
-    const tableH2 = Math.max(cardH2, availH - tableauY2);
-    best = {
-      cardW: cardW2,
-      cardH: cardH2,
-      tableauY: tableauY2,
-      gapY: gapY2,
-      gap: gapFor(cardW2),
-      strip: Math.max(5, Math.floor((tableH2 - cardH2) / Math.max(1, maxN - 1))),
-    };
+    // Extremely short viewport: fit the cards by width, then let the board
+    // scroll rather than hiding the fan entirely.
+    best = geometry(MIN_CARD_W);
   }
 
-  const { cardW: w, cardH: h, tableauY, strip, gapY, gap } = best;
+  const { cardW: w, cardH: h, tableauY, strip, stripMin, tableH } = best;
+  const fanSpan = Math.max(0, tableH - h);
+  const offsets = columnLengths.map((length) => fanOffsets(length, strip, stripMin, fanSpan));
+  const tallestOffset = Math.max(0, ...offsets.map((column) => column[column.length - 1] || 0));
+
+  const gap = gapFor(w);
   const boardW = 8 * w + 7 * gap;
   const boardX = Math.round(pad + (availW - boardW) / 2);
   const stride = w + gap;
@@ -106,8 +142,6 @@ export function computeLayout({ vw, vh, columnLengths, maxCardW = MAX_CARD_W }) 
     tableau: [0, 1, 2, 3, 4, 5, 6, 7].map((i) => ({ x: x(i), y: pad + tableauY })),
   };
 
-  const tallest = Math.max(...columnLengths, 1);
-
   return {
     cardW: w,
     cardH: h,
@@ -115,15 +149,16 @@ export function computeLayout({ vw, vh, columnLengths, maxCardW = MAX_CARD_W }) 
     gap,
     gapIn,
     groupGap,
-    gapY,
+    gapY: best.gapY,
     strip,
+    stripMin,
     colStride: stride,
     boardW,
     boardX,
-    boardH: pad * 2 + tableauY + h + (tallest - 1) * strip,
+    boardH: pad * 2 + tableauY + h + tallestOffset,
     topRowH: h,
     tableauY: pad + tableauY,
     piles,
-    offsets: columnLengths.map(() => strip),
+    offsets,
   };
 }

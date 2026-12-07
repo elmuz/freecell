@@ -177,7 +177,13 @@ body {
     position: relative;
     flex: 1 1 auto;
     min-height: 0;
-    overflow: hidden;
+    /* A fan compresses to a readable minimum and then the board scrolls;
+       cards never shrink because a column grew. Reserve the gutter so the
+       scrollbar appearing does not take width away from the layout. */
+    overflow-x: hidden;
+    overflow-y: auto;
+    scrollbar-gutter: stable;
+    overscroll-behavior: contain;
     background:
         radial-gradient(130% 90% at 50% -10%, rgba(255, 255, 255, .12), transparent 62%),
         radial-gradient(120% 120% at 50% 115%, rgba(0, 0, 0, .38), transparent 68%),
@@ -185,11 +191,18 @@ body {
 }
 
 #table {
-    position: absolute;
-    inset: 0;
+    position: relative;
+    width: 100%;
+    min-height: 100%;
     outline: none;
     touch-action: none;
     user-select: none;
+}
+
+/* Phones have plenty of height for their small cards and no desktop
+   scrollbar; spending 15px on a reserved gutter would shrink the cards. */
+@media (max-width: 600px) {
+    #board-host { scrollbar-gutter: auto; }
 }
 #table:focus-visible { box-shadow: inset 0 0 0 2px rgba(255, 255, 255, .35); }
 

@@ -6,6 +6,23 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- **Auto-play is limited to Aces and Twos.** They are never needed as tableau
+  landing spots, so exposing one sends it home. The 3..King range now waits for
+  a deliberate double-click, drag or Space, even when the old safety rule would
+  have sent it automatically.
+
+### Fixed
+
+- **Cards no longer shrink when a column grows.** The card size comes from the
+  viewport alone; a longer fan compresses its buried gaps first (top of the
+  screen) down to the corner-index floor. Past that floor the table scrolls
+  instead of resizing every card on the board.
+- **Figure cards no longer draw the grey rounded box** behind J/Q/K. Pip cards
+  spread their symbols over the full readable height of the face instead of
+  clustering them in a small central square.
+
 ## [2.1.0] - 2026-11-29
 
 ### Added

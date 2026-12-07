@@ -35,9 +35,11 @@ packages, no external assets.
 
 - **Complete FreeCell rules** — deals, single cards, multi-card stacks,
   foundations, auto-play, win detection, plus solvability analysis and hints.
+  Aces and Twos go home automatically; every higher card is your call.
 - **A table that fits** — one geometry function sizes the cards for 390 px
   phones, 1280×720 laptops and 4K; card faces are SVG, so they stay crisp.
-  Covered cards always expose their rank *and* suit.
+  Covered cards always expose their rank *and* suit. A growing column tightens
+  the buried cards first, then scrolls instead of shrinking the cards.
 - **Pointer-event dragging** — mouse, touch and pen; the lifted stack follows
   the pointer, legal piles light up, illegal drops animate back.
 - **Three ways to move** — drag, click-to-move (every legal landing is
@@ -121,6 +123,9 @@ server never sees them.
 | [docs/API.md](docs/API.md) | HTTP API and the shape of a move |
 | [docs/UX-PLAN.md](docs/UX-PLAN.md) | Frontend decisions, browser verification, open ideas |
 | [docs/ROADMAP.md](docs/ROADMAP.md) | Solver-backed hints and statefulness: measurements, costs, acceptance criteria |
+| [docs/SOLVER-RESEARCH.md](docs/SOLVER-RESEARCH.md) | Solver options, probe measurements, lost-position/undo argument, ML and precomputation trade-offs |
+| [docs/SOLVER-PREFLIGHT.md](docs/SOLVER-PREFLIGHT.md) | Standalone solver prototype: measurements, two-goal verdict, integration plan, remaining routes |
+| [docs/CLIENT-SOLVER.md](docs/CLIENT-SOLVER.md) | Browser/Web Worker solver feasibility, trust boundary, progress bar, hybrid vs server-side |
 | [docs/LEADERBOARD.md](docs/LEADERBOARD.md) | Server-side records: schema, verified submissions, identity, deployment |
 | [AGENTS.md](AGENTS.md) | Conventions for contributors and coding agents |
 
@@ -133,6 +138,10 @@ frontend/                  index.html, css/, js/{core,ui}, js/tests/
 tests/                     Backend tests (pytest)
 scripts/visual_check.py    Headless-Chromium geometry + interaction audit
 scripts/bench_hints.py     Hint-quality benchmark (win rate over seeded deals)
+scripts/solver_probe.py    Research probe: compact-state best-first solver (not wired into the API)
+scripts/js_solver_probe/   Research probe: pure-JS solver benchmark + cross-language line replay
+solver/                    Standalone solver package: compact rules, best-first/DFS/restarts,
+                           exact-state cache, integration adapter, preflight runner (not wired yet)
 scripts/smoke-container.sh Build, run and probe the container image
 Dockerfile                 python:3.13-slim + uv, one worker, read-only
 compose.yaml               Deployment for Docker Compose / Container Station

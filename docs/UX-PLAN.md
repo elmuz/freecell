@@ -13,13 +13,15 @@ what the browser audit proves, and the ideas that are still open.
 2. **Plain DOM, no components.** No shadow roots, no custom elements, no
    framework, no build step. Shadow DOM is what forced every event through
    `composedPath()`, wrote drag data twice and made geometry untestable.
-3. **Geometry from one function.** `computeLayout()` returns card size, gutters
-   and pile positions; `Board.applyLayout()` writes them to `--card-w`,
-   `--card-h`, `--strip`. Nothing else sets a pixel size.
-4. **The fan floor is the corner index, not a percentage.** `CORNER_INDEX_H`
-   (~22 % of the card) comes from `core/cards.js`, so a covered card always
-   exposes rank *and* suit. When the tallest column does not fit, the card
-   shrinks — never the index.
+3. **Geometry from one function.** `computeLayout()` returns card size, gutters,
+   per-column fan offsets and pile positions; `Board.applyLayout()` writes them
+   to `--card-w`, `--card-h`, `--strip`. Nothing else sets a pixel size.
+4. **Card size is fixed per viewport; the fan gives first.** A fresh column is
+   the height budget, so moving cards never resizes the board. A longer column
+   tightens its buried gaps first (the cards at the top of the screen), down to
+   the `CORNER_INDEX_H` floor (~22 % of the card) so rank and suit stay visible;
+   past that floor the table grows taller and scrolls. Only a window resize may
+   change the card size.
 5. **Pointer Events only.** One code path for mouse, touch and pen. Native
    HTML5 drag-and-drop cannot be scripted, styled or driven on touch; it is
    gone for good.

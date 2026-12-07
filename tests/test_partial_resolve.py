@@ -1,14 +1,15 @@
 """
-Tests for partial auto-solve functionality.
-Tests the safety rule: a card can be moved to its foundation if both
-opposite-color cards of the previous rank are already on foundations.
+Tests for the automatic foundation cascade.
+
+Policy: only Aces and Twos are played automatically. Every other card is the
+player's call, even when the older "safe move" rule would have allowed it.
 """
 
 from main import Card, GameState
 
 
 class TestPartialResolve:
-    """Test the partial_resolve() method and _is_safe_to_found() helper."""
+    """Test the partial_resolve() method and _is_auto_to_found() helper."""
 
     def _make_game(self):
         """Helper: create a fresh empty game."""
@@ -19,237 +20,154 @@ class TestPartialResolve:
         g.suit_to_foundation = {"hearts": 0, "diamonds": 1, "clubs": 2, "spades": 3}
         return g
 
-    def test_move_2h_when_both_black_aces_on_foundations(self):
-        """2♥ can move if A♥ is on hearts foundation AND both A♣, A♠ are on theirs."""
-        g = self._make_game()
-        # Set up: A♥ on hearts foundation, both black aces on theirs
-        g.foundations[0] = [Card("hearts", "A")]  # hearts foundation: A♥
-        g.foundations[2] = [Card("clubs", "A")]  # clubs foundation: A♣
-        g.foundations[3] = [Card("spades", "A")]  # spades foundation: A♠
-        g.tableau[0] = [Card("hearts", "2")]  # 2♥ available in tableau
-
-        moves = g.partial_resolve()
-        assert len(moves) == 1
-        assert moves[0] == {
-            "source_type": "tableau",
-            "source_idx": 0,
-            "target_type": "foundation",
-            "target_idx": 0,
-        }
-        assert len(g.foundations[0]) == 2  # A♥ + 2♥
-
-    def test_cannot_move_2h_without_both_black_aces(self):
-        """2♥ cannot move if only one black ace is on foundations."""
-        g = self._make_game()
-        g.foundations[0] = [Card("hearts", "A")]
-        g.foundations[2] = [Card("clubs", "A")]  # only A♣, not A♠
-        g.tableau[0] = [Card("hearts", "2")]
-
-        moves = g.partial_resolve()
-        assert len(moves) == 0
-
-    def test_cannot_move_2h_without_same_suit_ace(self):
-        """2♥ cannot move if A♥ is not on the foundation."""
-        g = self._make_game()
-        g.foundations[2] = [Card("clubs", "A")]
-        g.foundations[3] = [Card("spades", "A")]
-        # hearts foundation is empty, so A♥ is not there
-        g.tableau[0] = [Card("hearts", "2")]
-
-        moves = g.partial_resolve()
-        assert len(moves) == 0
-
-    def test_chain_reaction(self):
-        """Moving 2♥ exposes 3♥, which can then also move in the same pass."""
-        g = self._make_game()
-        g.foundations[0] = [Card("hearts", "A")]
-        g.foundations[2] = [Card("clubs", "A"), Card("clubs", "2")]
-        g.foundations[3] = [Card("spades", "A"), Card("spades", "2")]
-        # Only 2♥ is on top; another card is below it
-        g.tableau[0] = [Card("diamonds", "5"), Card("hearts", "3"), Card("hearts", "2")]
-
-        moves = g.partial_resolve()
-        # 2♥ first (it's on top, safe because both black aces on foundations)
-        # Then 3♥ becomes top and is safe (hearts has A+2, both black 2s on foundations)
-        assert len(moves) == 2
-        assert moves[0]["source_type"] == "tableau"
-        assert moves[0]["target_idx"] == 0  # hearts foundation
-        assert moves[1]["source_type"] == "tableau"
-        assert moves[1]["target_idx"] == 0  # hearts foundation
-
-    def test_free_cell_card_can_be_moved(self):
-        """A card in a free cell can be safely moved."""
-        g = self._make_game()
-        g.foundations[0] = [Card("hearts", "A")]
-        g.foundations[2] = [Card("clubs", "A")]
-        g.foundations[3] = [Card("spades", "A")]
-        g.free_cells[0] = Card("hearts", "2")
-
-        moves = g.partial_resolve()
-        assert len(moves) == 1
-        assert moves[0] == {
-            "source_type": "freecell",
-            "source_idx": 0,
-            "target_type": "foundation",
-            "target_idx": 0,
-        }
-
-    def test_ace_always_safe(self):
-        """Aces can always be moved (no safety check needed)."""
+    def test_ace_always_auto_plays(self):
+        """An exposed Ace goes home without being asked."""
         g = self._make_game()
         g.tableau[0] = [Card("hearts", "A")]
 
         moves = g.partial_resolve()
-        assert len(moves) == 1
+        assert moves == [
+            {
+                "source_type": "tableau",
+                "source_idx": 0,
+                "target_type": "foundation",
+                "target_idx": 0,
+            }
+        ]
         assert g.foundations[0][0].rank == "A"
 
-    def test_2_requires_opposite_color_aces(self):
-        """2♥ needs both black aces on foundations, not just A♥."""
+    def test_2_auto_plays_once_its_ace_is_home(self):
+        """A Two follows its own Ace; the opposite-colour Aces do not gate it."""
         g = self._make_game()
         g.foundations[0] = [Card("hearts", "A")]
-        # No black aces on foundations — 2 is NOT safe
         g.tableau[0] = [Card("hearts", "2")]
 
         moves = g.partial_resolve()
-        assert len(moves) == 0
+        assert len(moves) == 1
+        assert moves[0]["target_idx"] == 0
+        assert [c.rank for c in g.foundations[0]] == ["A", "2"]
 
-    def test_2_safe_with_all_aces(self):
-        """2♥ is safe when A♥ and both black aces are on foundations."""
+    def test_2_waits_without_its_own_ace(self):
+        """A Two cannot go home before the Ace of its suit."""
         g = self._make_game()
-        g.foundations[0] = [Card("hearts", "A")]
         g.foundations[2] = [Card("clubs", "A")]
         g.foundations[3] = [Card("spades", "A")]
         g.tableau[0] = [Card("hearts", "2")]
 
-        moves = g.partial_resolve()
-        assert len(moves) == 1
+        assert g.partial_resolve() == []
 
-    def test_3h_requires_both_black_2s(self):
-        """3♥ requires A♥ on foundation AND both black 2s (2♣, 2♠) on theirs."""
+    def test_exposing_an_ace_then_its_two_is_a_cascade(self):
+        """Moving the Ace exposes the Two underneath it, in the same pass."""
+        g = self._make_game()
+        # Bottom -> top: the Two is under the Ace.
+        g.tableau[0] = [Card("hearts", "2"), Card("hearts", "A")]
+
+        moves = g.partial_resolve()
+        assert [m["target_idx"] for m in moves] == [0, 0]
+        assert [c.rank for c in g.foundations[0]] == ["A", "2"]
+
+    def test_3_never_auto_plays_even_when_safe(self):
+        """The old safety rule allowed 3s; automatic play no longer takes them."""
         g = self._make_game()
         g.foundations[0] = [Card("hearts", "A"), Card("hearts", "2")]
         g.foundations[2] = [Card("clubs", "A"), Card("clubs", "2")]
         g.foundations[3] = [Card("spades", "A"), Card("spades", "2")]
         g.tableau[0] = [Card("hearts", "3")]
 
-        moves = g.partial_resolve()
-        assert len(moves) == 1
-        assert moves[0]["target_idx"] == 0  # hearts
+        assert g.partial_resolve() == []
+        assert [c.rank for c in g.foundations[0]] == ["A", "2"]
 
-    def test_3h_blocked_without_both_black_2s(self):
-        """3♥ cannot move if only one black 2 is on foundation."""
+    def test_high_cards_never_auto_play(self):
+        """A card that is the next foundation rank but not A/2 waits for a click."""
         g = self._make_game()
-        g.foundations[0] = [Card("hearts", "A"), Card("hearts", "2")]
-        g.foundations[2] = [Card("clubs", "A"), Card("clubs", "2")]
-        # No 2♠ on spades foundation
-        g.tableau[0] = [Card("hearts", "3")]
-
-        moves = g.partial_resolve()
-        assert len(moves) == 0
-
-    def test_all_four_suits_work(self):
-        """All four suits can be partially resolved."""
-        g = self._make_game()
-        # Put all aces on foundations
-        g.foundations[0] = [Card("hearts", "A")]
-        g.foundations[1] = [Card("diamonds", "A")]
-        g.foundations[2] = [Card("clubs", "A")]
-        g.foundations[3] = [Card("spades", "A")]
-        # All 2s available — 2s are always safe (rank_idx=1)
-        g.tableau[0] = [Card("hearts", "2")]
-        g.tableau[1] = [Card("diamonds", "2")]
-        g.tableau[2] = [Card("clubs", "2")]
-        g.tableau[3] = [Card("spades", "2")]
-
-        moves = g.partial_resolve()
-        assert len(moves) == 4
-        # All foundations should have 2 cards now
-        for i in range(4):
-            assert len(g.foundations[i]) == 2
-
-    def test_partial_solve_does_not_complete_game(self):
-        """Partial solve stops when no more safe moves exist."""
-        g = self._make_game()
-        g.foundations[0] = [Card("hearts", "A")]
-        g.foundations[2] = [Card("clubs", "A")]
-        g.foundations[3] = [Card("spades", "A")]
-        g.tableau[0] = [Card("hearts", "2")]
-        # Many other cards remain
-        g.tableau[1] = [Card("diamonds", "K"), Card("clubs", "Q")]
-
-        moves = g.partial_resolve()
-        assert len(moves) == 1  # only 2♥
-        assert not g.is_win()
-
-    def test_partial_solve_can_complete_game(self):
-        """If all remaining moves are safe, partial solve completes the game."""
-        g = self._make_game()
-        # Fill each foundation up through queen (ranks A-Q, indices 0-11)
-        for suit_idx, suit in enumerate(Card.SUITS):
-            for rank in Card.RANKS[:12]:  # A through Q
-                g.foundations[suit_idx].append(Card(suit, rank))
-        # All four kings available
-        g.tableau[0] = [Card("hearts", "K")]
-        g.tableau[1] = [Card("diamonds", "K")]
-        g.tableau[2] = [Card("clubs", "K")]
-        g.tableau[3] = [Card("spades", "K")]
-
-        moves = g.partial_resolve()
-        assert len(moves) == 4
-        assert g.is_win()
-
-    def test_no_moves_available(self):
-        """Returns empty list when nothing can be safely moved."""
-        g = self._make_game()
+        for rank in Card.RANKS[:4]:  # A, 2, 3, 4
+            g.foundations[0].append(Card("hearts", rank))
         g.tableau[0] = [Card("hearts", "5")]
-        g.tableau[1] = [Card("spades", "K")]
+
+        assert g.partial_resolve() == []
+        assert len(g.foundations[0]) == 4
+
+    def test_non_auto_card_in_a_free_cell_stays_put(self):
+        """Free cells are a source too, but the same narrow policy applies."""
+        g = self._make_game()
+        g.foundations[0] = [Card("hearts", "A"), Card("hearts", "2"), Card("hearts", "3")]
+        g.free_cells[0] = Card("hearts", "4")
+
+        assert g.partial_resolve() == []
+        assert g.free_cells[0].rank == "4"
+
+    def test_ace_in_a_free_cell_is_auto_played(self):
+        """An Ace parked in a free cell goes home too."""
+        g = self._make_game()
+        g.free_cells[2] = Card("hearts", "A")
 
         moves = g.partial_resolve()
-        assert moves == []
+        assert moves == [
+            {
+                "source_type": "freecell",
+                "source_idx": 2,
+                "target_type": "foundation",
+                "target_idx": 0,
+            }
+        ]
+        assert g.free_cells[2] is None
+        assert g.foundations[0][0].rank == "A"
+
+    def test_all_four_suits_auto_play(self):
+        """All Aces and Twos are automatic, in any suit."""
+        g = self._make_game()
+        for i, suit in enumerate(Card.SUITS):
+            g.tableau[i] = [Card(suit, "2"), Card(suit, "A")]
+
+        moves = g.partial_resolve()
+        assert len(moves) == 8
+        for i in range(4):
+            assert [c.rank for c in g.foundations[i]] == ["A", "2"]
 
     def test_records_undo_history(self):
-        """Each partial solve move is recorded in undo history."""
+        """Each automatic move is recorded so one undo still works."""
         g = self._make_game()
-        g.foundations[0] = [Card("hearts", "A")]
-        g.foundations[2] = [Card("clubs", "A")]
-        g.foundations[3] = [Card("spades", "A")]
-        g.tableau[0] = [Card("hearts", "2")]
-        g.tableau[1] = [Card("hearts", "3")]
-        # 3 is NOT safe (black 2s not on foundations), so only 2♥ moves
+        g.tableau[0] = [Card("hearts", "A")]
+
         g.partial_resolve()
         assert g.can_undo()
 
-    def test_empty_game_no_moves(self):
-        """An empty board produces no moves."""
+    def test_empty_board_has_no_automatic_moves(self):
         g = self._make_game()
-        moves = g.partial_resolve()
-        assert moves == []
+        assert g.partial_resolve() == []
 
-    def test_partial_solve_with_red_2_only_black_aces_needed(self):
-        """Red 2s (hearts, diamonds) need both black aces."""
+    def test_auto_policy_ignores_opposite_colour_aces(self):
+        """Only the suit's own Ace is required, which is what makes 2s useful."""
         g = self._make_game()
-        g.foundations[0] = [Card("hearts", "A")]
         g.foundations[1] = [Card("diamonds", "A")]
-        g.foundations[2] = [Card("clubs", "A")]
-        g.foundations[3] = [Card("spades", "A")]
-        g.tableau[0] = [Card("hearts", "2")]
-        g.tableau[1] = [Card("diamonds", "2")]
+        g.tableau[0] = [Card("diamonds", "2")]
 
         moves = g.partial_resolve()
-        assert len(moves) == 2  # both red 2s can move
+        assert len(moves) == 1
+        assert [c.rank for c in g.foundations[1]] == ["A", "2"]
 
-    def test_partial_solve_black_2s_need_red_aces(self):
-        """Black 2s (clubs, spades) need both red aces."""
+
+class TestSafeToFound:
+    """The hint policy is still broader than the automatic-play policy."""
+
+    def _make_game(self):
+        g = GameState()
+        g.free_cells = [None, None, None, None]
+        g.foundations = [[], [], [], []]
+        g.tableau = [[], [], [], [], [], [], [], []]
+        g.suit_to_foundation = {"hearts": 0, "diamonds": 1, "clubs": 2, "spades": 3}
+        return g
+
+    def test_3_is_safe_but_not_automatic(self):
         g = self._make_game()
-        g.foundations[0] = [Card("hearts", "A")]
-        g.foundations[1] = [Card("diamonds", "A")]
-        g.foundations[2] = [Card("clubs", "A")]
-        g.foundations[3] = [Card("spades", "A")]
-        g.tableau[0] = [Card("clubs", "2")]
-        g.tableau[1] = [Card("spades", "2")]
+        g.foundations[0] = [Card("hearts", "A"), Card("hearts", "2")]
+        g.foundations[2] = [Card("clubs", "A"), Card("clubs", "2")]
+        g.foundations[3] = [Card("spades", "A"), Card("spades", "2")]
+        ranks = g._get_foundation_top_ranks()
+        card = Card("hearts", "3")
 
-        moves = g.partial_resolve()
-        assert len(moves) == 2  # both black 2s can move
+        assert g._is_safe_to_found(card, ranks) is True
+        assert g._is_auto_to_found(card, ranks) is False
 
 
 class TestCanPartialResolve:
@@ -263,17 +181,23 @@ class TestCanPartialResolve:
         g.suit_to_foundation = {"hearts": 0, "diamonds": 1, "clubs": 2, "spades": 3}
         return g
 
-    def test_returns_true_when_card_can_move(self):
+    def test_returns_true_for_an_exposed_ace(self):
+        g = self._make_game()
+        g.tableau[0] = [Card("hearts", "A")]
+        assert g.can_partial_resolve() is True
+
+    def test_returns_true_for_a_two_whose_ace_is_home(self):
         g = self._make_game()
         g.foundations[0] = [Card("hearts", "A")]
-        g.foundations[2] = [Card("clubs", "A")]
-        g.foundations[3] = [Card("spades", "A")]
         g.tableau[0] = [Card("hearts", "2")]
         assert g.can_partial_resolve() is True
 
-    def test_returns_false_when_no_cards_can_move(self):
+    def test_returns_false_for_a_safe_three(self):
         g = self._make_game()
-        g.tableau[0] = [Card("hearts", "5")]
+        g.foundations[0] = [Card("hearts", "A"), Card("hearts", "2")]
+        g.foundations[2] = [Card("clubs", "A"), Card("clubs", "2")]
+        g.foundations[3] = [Card("spades", "A"), Card("spades", "2")]
+        g.tableau[0] = [Card("hearts", "3")]
         assert g.can_partial_resolve() is False
 
     def test_returns_false_when_won(self):
@@ -288,10 +212,8 @@ class TestCanPartialResolve:
         g = self._make_game()
         assert g.can_partial_resolve() is False
 
-    def test_returns_true_for_free_cell_card(self):
+    def test_returns_true_for_a_two_in_a_free_cell(self):
         g = self._make_game()
         g.foundations[0] = [Card("hearts", "A")]
-        g.foundations[2] = [Card("clubs", "A")]
-        g.foundations[3] = [Card("spades", "A")]
         g.free_cells[2] = Card("hearts", "2")
         assert g.can_partial_resolve() is True

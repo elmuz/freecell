@@ -20,12 +20,17 @@ frontend/js/app.js          Bootstrap: wires store events to rendering
 frontend/js/tests/          Frontend unit tests (node:test)
 scripts/visual_check.py     Headless Chromium geometry + interaction audit
 scripts/bench_hints.py      Hint-quality benchmark over seeded deals
+scripts/js_solver_probe/    Pure-JS solver research probe (bench + line replay)
+solver/                     Standalone solver package: compact rules, search
+                            (best-first/DFS/restarts), exact-state cache,
+                            integration adapter, preflight runner (not wired yet)
 scripts/smoke-container.sh  Build, run and probe the container image
 Dockerfile                  python:3.13-slim + uv, one worker, read-only rootfs
 compose.yaml                Deployment for Docker Compose / Container Station
 .github/workflows/          ci.yml (checks) and image.yml (build + GHCR publish)
 docs/                       ARCHITECTURE.md, API.md, DEPLOYMENT.md, UX-PLAN.md,
-                            ROADMAP.md, LEADERBOARD.md, index.md
+                            ROADMAP.md, SOLVER-RESEARCH.md, SOLVER-PREFLIGHT.md,
+                            CLIENT-SOLVER.md, LEADERBOARD.md, index.md
 ```
 
 ## Commands
@@ -95,6 +100,10 @@ uv run pre-commit run --all-files
 - Do not trust `X-Forwarded-For`/`X-Forwarded-Proto` unconditionally, and do not
   bind-mount a volume: there is no server-side state to keep.
 - Do not commit `.artifacts/`.
+- Do not wire `solver/` into the API without replay-validating every line
+  through `move_card` and keeping the autoplay-cascade parity test green.
+- Do not present a solver `unknown` (budget exhausted) as "unsolvable"; only an
+  exhausted search may say `lost`.
 
 ## Reference
 

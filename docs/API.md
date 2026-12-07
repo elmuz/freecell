@@ -24,9 +24,9 @@ cookie and no `/api/state`.
 
 - `seed` is the deal (the Windows-style game number). `deal(seed)` is
   deterministic and frozen by a test.
-- `steps` is one entry per **user action**: the move, plus the safe-foundation
-  cascade it triggered. The cascade is recorded, not recomputed, so a saved
-  game still replays correctly if the auto-play policy is tuned later.
+- `steps` is one entry per **user action**: the move, plus the Ace/Two
+  auto-play cascade it triggered. The cascade is recorded, not recomputed, so a
+  saved game still replays correctly if the auto-play policy is tuned later.
 - Every step is re-validated through `move_card()` during the replay, so a
   forged list is refused with `400` instead of producing an impossible board.
 
@@ -47,8 +47,8 @@ The reference is also the whole session state. The browser keeps it in
 | POST | `/api/check-win` | reference | `{win}` |
 | POST | `/api/can-auto-resolve` | reference | `{canAutoResolve}` |
 | POST | `/api/auto-resolve` | reference | state + one action that finishes the game |
-| POST | `/api/can-partial-resolve` | reference | `{canPartialResolve}` |
-| POST | `/api/partial-resolve` | reference | state + one action of safe foundation moves |
+| POST | `/api/can-partial-resolve` | reference | `{canPartialResolve}` for the Ace/Two cascade |
+| POST | `/api/partial-resolve` | reference | state + one action of automatic Ace/Two moves |
 | POST | `/api/solvability-status` | reference | position assessment |
 | POST | `/api/solvability-path` | reference + `depth` + `max_nodes` | horizon search result |
 | GET | `/api/records/status` | — | `{enabled}`; never opens the database |

@@ -836,15 +836,13 @@ class GameState:
 
     def partial_resolve(self) -> list:
         """
-        Partial auto-solve: move cards to foundations when it's safe to do so.
+        Automatic foundation cascade: only Aces and Twos go home by themselves.
 
-        A card can be safely moved to its foundation when:
-        1. Normal foundation rule: it's the next rank for its suit
-        2. Safety rule: both opposite-color cards of the previous rank
-           are already on their foundations
+        They are the cards a tableau stack never needs as a landing spot, so
+        exposing one is never a decision. Every other card waits for the player
+        to double-click, drag it to a foundation, or press Space.
 
-        This is a "do until" loop — each move can expose new cards
-        that now satisfy the conditions.
+        This is a "do until" loop: moving an Ace or Two can expose another one.
 
         Returns a list of move dicts: {source_type, source_idx, target_type, target_idx}
         """
@@ -858,7 +856,7 @@ class GameState:
             for cell_idx, card in enumerate(self.free_cells):
                 if card is None:
                     continue
-                if self._is_safe_to_found(card, foundation_ranks):
+                if self._is_auto_to_found(card, foundation_ranks):
                     foundation_idx = self.suit_to_foundation[card.suit]
                     self.move_card("freecell", cell_idx, "foundation", foundation_idx)
                     moves.append(
@@ -880,7 +878,7 @@ class GameState:
                 if not col:
                     continue
                 card = col[-1]
-                if self._is_safe_to_found(card, foundation_ranks):
+                if self._is_auto_to_found(card, foundation_ranks):
                     foundation_idx = self.suit_to_foundation[card.suit]
                     self.move_card("tableau", col_idx, "foundation", foundation_idx)
                     moves.append(
@@ -899,10 +897,23 @@ class GameState:
 
         return moves
 
-    def _is_safe_to_found(self, card: Card, foundation_ranks: dict) -> bool:
-        """Check if a card can be safely moved to its foundation.
+    def _is_auto_to_found(self, card: Card, foundation_ranks: dict) -> bool:
+        """Whether a card is automatic, not merely safe.
 
-        Conditions:
+        The auto-play cascade is deliberately narrow: Aces and Twos are never
+        useful in a tableau combination, so they go home as soon as they are
+        exposed. The 3..King range is always the player's call, even when the
+        old safety rule would have allowed it.
+        """
+        if card.rank not in ("A", "2"):
+            return False
+        return foundation_ranks[card.suit] == Card.RANKS.index(card.rank) - 1
+
+    def _is_safe_to_found(self, card: Card, foundation_ranks: dict) -> bool:
+        """Check if a card is *safe* to move to its foundation (hint policy).
+
+        This is broader than the auto-play cascade: it decides whether a
+        foundation move is worth suggesting to the player. Conditions:
         1. The card must be the next rank needed for its suit
         2. Both opposite-color cards of the previous rank must already
            be on their foundations
@@ -930,19 +941,19 @@ class GameState:
         return True
 
     def can_partial_resolve(self) -> bool:
-        """Check if at least one card can be safely moved to a foundation."""
+        """Check if at least one card would be auto-played to a foundation."""
         if self.is_win():
             return False
         foundation_ranks = self._get_foundation_top_ranks()
 
         # Check free cells
         for cell_idx, card in enumerate(self.free_cells):
-            if card is not None and self._is_safe_to_found(card, foundation_ranks):
+            if card is not None and self._is_auto_to_found(card, foundation_ranks):
                 return True
 
         # Check tableau top cards
         for col in self.tableau:
-            if col and self._is_safe_to_found(col[-1], foundation_ranks):
+            if col and self._is_auto_to_found(col[-1], foundation_ranks):
                 return True
 
         return False
