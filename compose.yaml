@@ -1,7 +1,7 @@
 ---
 # Deployment for Docker Compose and QNAP/Synology-style container stations.
 #
-#   FREECELL_TAG=2.1.0 docker compose up -d     # pinned release
+#   FREECELL_TAG=2.2.0 docker compose up -d     # pinned release
 #   FREECELL_TAG=edge   docker compose up -d    # track main
 #
 # Stateless by default: the browser keeps the session, the server keeps no game,

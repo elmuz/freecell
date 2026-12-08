@@ -6,12 +6,28 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [2.2.0] - 2026-12-08
+
+### Added
+
+- **A standalone solver prototype** (`solver/`), deliberately *not* wired into the
+  API. It carries its own compact state and move generator, best-first / DFS /
+  restart search, an exact-state LRU cache, a `{seed, steps}` adapter that
+  replay-validates every line through `move_card`, and a reproducible preflight
+  runner, so the hint-quality question can be answered with measurements before
+  the app depends on the answer. The served hint is still `suggest_move()`.
+- `tests/test_solver.py` (engine parity, dead ends, cache, integration),
+  `docs/SOLVER-RESEARCH.md` and `docs/SOLVER-PREFLIGHT.md` for the measurements
+  and the integration plan, and `scripts/js_solver_probe/` for the browser-side
+  probe that was rejected.
+
 ### Changed
 
 - **Auto-play is limited to Aces and Twos.** They are never needed as tableau
   landing spots, so exposing one sends it home. The 3..King range now waits for
   a deliberate double-click, drag or Space, even when the old safety rule would
-  have sent it automatically.
+  have sent it automatically. `_is_safe_to_found()` still exists, but only as the
+  hint policy.
 
 ### Fixed
 

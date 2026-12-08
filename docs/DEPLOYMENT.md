@@ -115,7 +115,7 @@ public URL, not data.
 | Tag | Built from | Use it for |
 | --- | --- | --- |
 | `latest` | newest release tag | a stable deployment you do not want churning |
-| `2.1.0`, `2.1` | release tags | pinning an exact version (recommended) |
+| `2.2.0`, `2.2` | release tags | pinning an exact version (recommended) |
 | `edge` | every push to `main` | following development |
 | `sha-abc1234` | one commit | reproducing a specific build |
 
@@ -130,15 +130,15 @@ docker run -d --name freecell \
   --restart unless-stopped \
   --read-only --tmpfs /tmp \
   --security-opt no-new-privileges \
-  ghcr.io/elmuz/freecell:2.1.0
+  ghcr.io/elmuz/freecell:2.2.0
 ```
 
 Or with the compose file in the repo root:
 
 ```bash
-FREECELL_TAG=2.1.0 docker compose up -d
+FREECELL_TAG=2.2.0 docker compose up -d
 # with server-side records:
-FREECELL_DB=/data/freecell.db FREECELL_TAG=2.1.0 docker compose up -d
+FREECELL_DB=/data/freecell.db FREECELL_TAG=2.2.0 docker compose up -d
 ```
 
 | Variable | Default | Meaning |
@@ -180,7 +180,7 @@ Updating:
   `--label-enable`; the compose file already carries
   `com.centurylinklabs.watchtower.enable=true`. Only worth it for
   `latest`/version tags.
-- **Pinned**: stay on `2.1.0` and bump when you feel like it.
+- **Pinned**: stay on `2.2.0` and bump when you feel like it.
 
 A recreate is a non-event now: the container holds no game, so a player
 refreshes and continues. In-flight requests fail, which is one retry, not lost
